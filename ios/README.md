@@ -12,3 +12,17 @@ python ios/configure_game_ipa.py MSM.ipa MSM-NPS-LAN.ipa --server http://192.168
 Use the actual address and subnet of the server on a trusted LAN. Sign and install the output through SideStore, then allow local network access on the iPhone. On the MSM 5.7.6 login screen, choose email login and use the test email and generated password from the LAN test directory's `Accounts.json`.
 
 The server test checks `pregame_setup.php`, the test account token, the download manifest, WebSocket login, and the starter player response. An iPhone run must also confirm that the client loads the island and that gameplay changes persist after reopening the app.
+
+## Offline IPA
+
+The offline configuration starts NPS inside the game process on `127.0.0.1:18083`. The IPA uses a separate app identity and stores its save in its own Application Support directory. On first launch the server seeds the original `MaxedDefault.json` from NPS 15.2. Later launches keep that profile.
+
+GitHub Actions builds `NPSRuntime.zip` for iOS ARM64. Download it from the workflow artifact, and download `Python-3.13-iOS-support.b18.tar.gz` from the BeeWare release linked in the workflow. Assemble the IPA locally with the input MSM IPA and NPS launcher APK.
+
+```text
+python -m pip download --no-deps --only-binary=:all: --platform any --python-version 3.13 -r ios/offline/requirements.txt -d wheels
+python ios/offline/assemble_runtime.py --python Python-3.13-iOS-support.b18.tar.gz --native NPSRuntime.zip --wheels wheels --launcher NPS-Launcher-v15.2-android.apk offline-payload
+python ios/configure_game_ipa.py MSM.ipa MSM-NPS-Offline.ipa --offline-runtime offline-payload
+```
+
+Install the IPA through SideStore. If MSM asks for an email login, use `nps-ios@example.com` and `OfflineNps100`. This profile exists inside the app and the email is a test address. To verify standalone operation, turn on airplane mode after installation, open the island, then close and reopen the game to check that progress persists.

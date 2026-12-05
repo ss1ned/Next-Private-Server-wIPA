@@ -9,7 +9,7 @@ import shutil
 import struct
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 MSM_BUNDLE_ID = "com.bigbluebubble.My-Singing-Monsters"
@@ -169,7 +169,13 @@ def configure(source, output, endpoint, bundle_id, runtime=None):
                             shutil.copyfileobj(reader, writer, length=1024 * 1024)
                 if runtime is not None:
                     for name, file in sorted(additions.items()):
-                        patched.write(file, name, compress_type=ZIP_DEFLATED)
+                        entry = ZipInfo.from_file(file, name)
+                        entry.create_system = 3
+                        is_framework_binary = file.parent.suffix == ".framework" and file.name == file.parent.stem
+                        entry.external_attr = (0o100755 if is_framework_binary else 0o100644) << 16
+                        entry.compress_type = ZIP_DEFLATED
+                        with file.open("rb") as reader, patched.open(entry, "w") as writer:
+                            shutil.copyfileobj(reader, writer, length=1024 * 1024)
             partial.rename(output)
     print(f"MSM {info['CFBundleShortVersionString']} configured for {endpoint}")
     print(f"{output} requires signing before installation.")
