@@ -1337,7 +1337,15 @@ def _process_frame(command, params):
 
 def _process_bootstrap():
     with _PROCESS_LOCK:
-        return _encode_results("login", msm_handlers.login_bootstrap_frames())
+        frames = msm_handlers.login_bootstrap_frames()
+        if sys.platform == "ios":
+            for command, payload in frames:
+                if command == "gs_display_generic_message":
+                    payload["msg"] += (
+                        "\n\nBased on Next Private Server (NPS) by Nextstars and the NPS developers"
+                        " — https://nextps.lol/"
+                    )
+        return _encode_results("login", frames)
 
 
 async def _run_command_worker(label, function, *args):

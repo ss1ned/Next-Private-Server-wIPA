@@ -2,11 +2,12 @@ name: Compile the iOS NPS runtime
 
 on:
   push:
-    branches: [ios/game-offline]
+    branches: [main]
     paths:
       - ios/offline/NPSRuntime.m
       - ios/offline/NPSLocalLogin.m
       - .github/workflows/ios-offline-runtime.yml
+      - ios/offline/release-notes.md
   workflow_dispatch:
 
 permissions:
@@ -26,7 +27,7 @@ jobs:
       - name: Compile the ARM64 framework
         run: |
           python_slice="$PWD/Python.xcframework/ios-arm64"
-          frame="build/NPSRuntime.framework"
+          frame="build/release/NPSRuntime.framework"
           mkdir -p "$frame"
           xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 \
             -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" \
@@ -39,9 +40,36 @@ jobs:
           plutil -lint "$frame/Info.plist"
           xcrun vtool -show-build "$frame/NPSRuntime"
           xcrun otool -L "$frame/NPSRuntime" | grep -F '@rpath/Python.framework/Python'
-          ditto -c -k --keepParent "$frame" build/NPSRuntime.zip
+          cp LICENSE.md build/release/LICENSE.md
+          cp ios/offline/release-notes.md build/release/README.md
+          ditto -c -k build/release build/NPSRuntime.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: NPSRuntime-iphoneos-arm64
           path: build/NPSRuntime.zip
           if-no-files-found: error
+
+  release:
+    if: github.repository == 'ss1ned/Next-Private-Server-wIPA' && github.ref == 'refs/heads/main'
+    needs: runtime
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: NPSRuntime-iphoneos-arm64
+          path: dist
+      - name: Publish the iOS runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=v15.2-ios.1
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            exit 0
+          fi
+          gh release create "$tag" dist/NPSRuntime.zip \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "NPS 15.2 for My Singing Monsters on iOS" \
+            --notes-file ios/offline/release-notes.md
