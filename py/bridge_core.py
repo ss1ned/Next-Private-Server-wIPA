@@ -19,8 +19,11 @@ from urllib.parse import parse_qs
 import uvicorn
 import bridge_watch
 from uvicorn.protocols.websockets.websockets_sansio_impl import WebSocketsSansIOProtocol
-from Crypto.Cipher import AES
-from Crypto.Util.Padding import pad, unpad
+if sys.platform == "ios":
+    from _nps_ios import aes_cbc
+else:
+    from Crypto.Cipher import AES
+    from Crypto.Util.Padding import pad, unpad
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -473,6 +476,8 @@ def md5(value):
 def aes_encrypt(value):
     _c = str(SETTINGS["token_key"]).encode("utf-8")
     _b = str(SETTINGS["token_iv"]).encode("utf-8")
+    if sys.platform == "ios":
+        return base64.b64encode(aes_cbc(True, _c, _b, value.encode())).decode()
     _a = AES.new(_c, AES.MODE_CBC, _b)
     return base64.b64encode(
         _a.encrypt(pad(value.encode("utf-8"), AES.block_size))
@@ -482,6 +487,8 @@ def aes_encrypt(value):
 def aes_decrypt(value):
     _c = str(SETTINGS["token_key"]).encode("utf-8")
     _b = str(SETTINGS["token_iv"]).encode("utf-8")
+    if sys.platform == "ios":
+        return aes_cbc(False, _c, _b, base64.b64decode(value)).decode()
     _a = AES.new(_c, AES.MODE_CBC, _b)
     return unpad(_a.decrypt(base64.b64decode(value)), AES.block_size).decode("utf-8")
 

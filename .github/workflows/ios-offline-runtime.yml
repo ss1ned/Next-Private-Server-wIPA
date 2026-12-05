@@ -1,0 +1,46 @@
+name: Compile the iOS NPS runtime
+
+on:
+  push:
+    branches: [ios/game-offline]
+    paths:
+      - ios/offline/NPSRuntime.m
+      - .github/workflows/ios-offline-runtime.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runtime:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe1e67247de1e5688ea129005
+      - name: Download CPython iOS support
+        run: |
+          curl -fL --retry 3 https://github.com/beeware/Python-Apple-support/releases/download/3.13-b18/Python-3.13-iOS-support.b18.tar.gz -o python-ios.tar.gz
+          echo "d06acf2a9c7964a8689566353a0e707402eff822037de5e29ba0e16040f7047d  python-ios.tar.gz" | shasum -a 256 -c
+          tar -xzf python-ios.tar.gz
+      - name: Compile the ARM64 framework
+        run: |
+          python_slice="$PWD/Python.xcframework/ios-arm64"
+          frame="build/NPSRuntime.framework"
+          mkdir -p "$frame"
+          xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 \
+            -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" \
+            -fobjc-arc -O2 -dynamiclib \
+            -I "$python_slice/include/python3.13" -F "$python_slice" \
+            -framework Python -framework Foundation \
+            -Wl,-install_name,@rpath/NPSRuntime.framework/NPSRuntime \
+            ios/offline/NPSRuntime.m -o "$frame/NPSRuntime"
+          cp ios/offline/NPSRuntime-Info.plist "$frame/Info.plist"
+          plutil -lint "$frame/Info.plist"
+          xcrun vtool -show-build "$frame/NPSRuntime"
+          xcrun otool -L "$frame/NPSRuntime" | grep -F '@rpath/Python.framework/Python'
+          ditto -c -k --keepParent "$frame" build/NPSRuntime.zip
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: NPSRuntime-iphoneos-arm64
+          path: build/NPSRuntime.zip
+          if-no-files-found: error
