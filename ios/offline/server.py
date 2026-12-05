@@ -4,6 +4,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import secrets
 import shutil
 import socket
 import sys
@@ -11,7 +12,6 @@ import sys
 
 ACCOUNT = "NPSiOSLocal"
 TEST_EMAIL = "nps-ios@example.com"
-LOCAL_PASSWORD = "OfflineNps100"
 
 
 def seed_json(path, value):
@@ -22,7 +22,7 @@ def seed_json(path, value):
     pending.replace(path)
 
 
-def prepare(base, defaults, port):
+def prepare(base, defaults, port, password=None):
     extension = base / "SFS2X" / "extensions" / "MSM"
     players = extension / "players"
     players.mkdir(parents=True, exist_ok=True)
@@ -35,7 +35,7 @@ def prepare(base, defaults, port):
     seed_json(base / "Accounts.json", [{
         "username": ACCOUNT,
         "email": TEST_EMAIL,
-        "password": LOCAL_PASSWORD,
+        "password": password or secrets.token_urlsafe(18),
         "user_id": str(player_id),
         "user_game_id": ACCOUNT,
     }])
@@ -65,14 +65,88 @@ class RequestMetadataOnly(logging.Filter):
         )
 
 
-def serve(fd, directory, resources):
+def install_local_login(bridge):
+    from fastapi import Request
+    from fastapi.responses import JSONResponse
+
+    def local_account():
+        return next(account for account in bridge.load_accounts() if account["username"] == ACCOUNT)
+
+    def matches(account, username, password):
+        return username == ACCOUNT and secrets.compare_digest(
+            str(account["password"]).encode(), str(password or "").encode()
+        )
+
+    def reply(payload):
+        return JSONResponse(
+            payload, headers={"authorization": f"Bearer {payload['access_token']}"}
+        )
+
+    async def game_config():
+        result = bridge.game_config_response_exact()
+        result["config"].update(type="ios", login_types=[{
+            "type": "anon",
+            "auto_create": True,
+            "can_bind_to": False,
+            "can_create": True,
+        }])
+        return result
+
+    async def find_account():
+        return {"ok": True, "accounts": []}
+
+    async def existing_accounts(request: Request):
+        params = await bridge.params(request)
+        try:
+            logins = json.loads(params.get("l") or "[]")
+        except (TypeError, ValueError):
+            logins = []
+        account = local_account()
+        found = isinstance(logins, list) and any(
+            isinstance(login, dict)
+            and login.get("t") == "anon"
+            and matches(account, login.get("u"), login.get("p"))
+            for login in logins
+        )
+        return {"ok": True, "accounts": [{"u": ACCOUNT, "t": "anon"}] if found else []}
+
+    async def register_local_account():
+        account = local_account()
+        return reply(bridge.email_account_response_exact(
+            ACCOUNT, account["password"], account["user_id"], account["user_game_id"],
+            login_type="anon",
+        ))
+
+    async def token(request: Request):
+        params = await bridge.params(request)
+        if params.get("t") != "anon":
+            return await bridge.auth_handler(request)
+        account = local_account()
+        if not matches(account, params.get("u"), params.get("p")):
+            return bridge.error(bridge.AuthCode.BAD_CREDENTIALS)
+        return reply(bridge.token_response_exact(account, login_type="anon"))
+
+    # Place the offline handlers ahead of the standard bridge routes.
+    app = bridge.app
+    old_route_count = len(app.router.routes)
+    for path, handler in (
+        ("game_config", game_config), ("find_account", find_account),
+        ("existing_accounts", existing_accounts), ("anon_account", register_local_account),
+        ("token", token),
+    ):
+        for suffix in ("", "/"):
+            app.add_api_route(f"/auth/api/{path}{suffix}", handler, methods=["GET", "POST"])
+    app.router.routes[:] = app.router.routes[old_route_count:] + app.router.routes[:old_route_count]
+
+
+def serve(fd, directory, resources, password=None):
     base = Path(directory)
     defaults = Path(resources) / "defaults"
     with socket.socket(fileno=fd) as listener:
         host, port = listener.getsockname()
         if host != "127.0.0.1":
             raise ValueError("The embedded server requires an IPv4 loopback listener.")
-        prepare(base, defaults, port)
+        prepare(base, defaults, port, password)
         os.environ["NPS_BASE_DIR"] = str(base)
         sys.path.insert(0, str(Path(resources) / "nps"))
         import bridge_core
@@ -80,6 +154,7 @@ def serve(fd, directory, resources):
 
         bridge_core.logger.addFilter(RequestMetadataOnly())
         bridge_core.set_active_username(ACCOUNT)
+        install_local_login(bridge_core)
 
         config = Config(
             bridge_core.bridge_watch.observe_http(bridge_core.app),

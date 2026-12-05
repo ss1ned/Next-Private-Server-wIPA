@@ -25,4 +25,4 @@ python ios/offline/assemble_runtime.py --python Python-3.13-iOS-support.b18.tar.
 python ios/configure_game_ipa.py MSM.ipa MSM-NPS-Offline.ipa --offline-runtime offline-payload
 ```
 
-Install the IPA through SideStore. If MSM asks for an email login, use `nps-ios@example.com` and `OfflineNps100`. This profile exists inside the app and the email is a test address. To verify standalone operation, turn on airplane mode after installation, open the island, then close and reopen the game to check that progress persists.
+Install the IPA through SideStore. The offline server advertises automatic anonymous login and uses the same local save for the initial registration and later launches. Install updates over the existing app to keep that save. To verify standalone operation, turn on airplane mode after installation, open the island, then close and reopen the game to check that progress persists.

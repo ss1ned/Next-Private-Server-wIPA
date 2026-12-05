@@ -859,12 +859,12 @@ def game_config_response_exact():
     }
 
 
-def token_response_exact(account, ttl=None):
+def token_response_exact(account, ttl=None, *, login_type="email"):
     _user_game_id = account.get("user_game_id") or account.get("username", "Nextstars")
     _access_token = token(
         account.get("username", ""),
         _user_game_id,
-        "email",
+        login_type,
         account_id(account.get("user_id"), 1),
         SETTINGS.get("game_id", "msm"),
         ttl,
@@ -872,7 +872,7 @@ def token_response_exact(account, ttl=None):
     return {
         "ok": True,
         "user_game_id": [_user_game_id],
-        "login_types": ["email"],
+        "login_types": [login_type],
         "access_token": _access_token,
         "token_type": "bearer",
         "expires_at": round(time.time()) + int(ttl or SETTINGS.get("auth_ttl", 1200)),
@@ -887,13 +887,13 @@ def short_id(length=10):
 
 
 def email_account_response_exact(
-    username, password, account_id_value, user_game_id_value, ttl=None
+    username, password, account_id_value, user_game_id_value, ttl=None, *, login_type="email"
 ):
     _now = round(time.time())
     _access_token = token(
         username,
         user_game_id_value,
-        "email",
+        login_type,
         account_id(account_id_value, 1),
         SETTINGS.get("game_id", "msm"),
         ttl,
@@ -904,7 +904,7 @@ def email_account_response_exact(
         "password": password,
         "account_id": account_id_value,
         "user_game_id": user_game_id_value,
-        "login_type": "email",
+        "login_type": login_type,
         "time_created": _now,
         "access_token": _access_token,
         "token_type": "bearer",

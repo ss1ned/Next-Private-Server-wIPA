@@ -5,6 +5,7 @@ on:
     branches: [ios/game-offline]
     paths:
       - ios/offline/NPSRuntime.m
+      - ios/offline/NPSLocalLogin.m
       - .github/workflows/ios-offline-runtime.yml
   workflow_dispatch:
 
@@ -33,7 +34,7 @@ jobs:
             -I "$python_slice/include/python3.13" -F "$python_slice" \
             -framework Python -framework Foundation \
             -Wl,-install_name,@rpath/NPSRuntime.framework/NPSRuntime \
-            ios/offline/NPSRuntime.m -o "$frame/NPSRuntime"
+            ios/offline/NPSRuntime.m ios/offline/NPSLocalLogin.m -o "$frame/NPSRuntime"
           cp ios/offline/NPSRuntime-Info.plist "$frame/Info.plist"
           plutil -lint "$frame/Info.plist"
           xcrun vtool -show-build "$frame/NPSRuntime"

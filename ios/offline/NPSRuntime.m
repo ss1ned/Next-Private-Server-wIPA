@@ -9,6 +9,13 @@
 #include <unistd.h>
 
 static const uint16_t NPSPort = 18083;
+NSString *NPSPrepareLocalLogin(NSString *directory);
+
+typedef struct {
+    int listener;
+    CFStringRef directory;
+    CFStringRef password;
+} NPSLaunchContext;
 
 static PyObject *NPSAES(PyObject *self, PyObject *args) {
     int encrypt;
@@ -101,20 +108,22 @@ static BOOL NPSStartPython(NSString *resources, NSString *executable) {
 
 static void NPSServe(void *context) {
     @autoreleasepool {
-        int listener = (int)(intptr_t)context;
+        NPSLaunchContext *launch = context;
+        int listener = launch->listener;
+        NSString *data = CFBridgingRelease(launch->directory);
+        NSString *password = CFBridgingRelease(launch->password);
+        free(launch);
         NSBundle *app = NSBundle.mainBundle;
         NSString *resources = [app.bundlePath stringByAppendingPathComponent:@"nps-runtime"];
-        NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
-                                                             inDomains:NSUserDomainMask].firstObject;
-        NSString *data = [[support URLByAppendingPathComponent:@"NPS" isDirectory:YES] path];
-        if (data == nil || PyImport_AppendInittab("_nps_ios", NPSInitModule) != 0
+        if (PyImport_AppendInittab("_nps_ios", NPSInitModule) != 0
             || !NPSStartPython(resources, app.executablePath)) {
             close(listener);
             return;
         }
         PyObject *module = PyImport_ImportModule("server");
         PyObject *result = module == NULL ? NULL : PyObject_CallMethod(
-            module, "serve", "iss", listener, data.fileSystemRepresentation, resources.fileSystemRepresentation
+            module, "serve", "isss", listener, data.fileSystemRepresentation,
+            resources.fileSystemRepresentation, password.UTF8String
         );
         if (result == NULL) {
             PyErr_Print();
@@ -146,6 +155,20 @@ static void NPSStart(void) {
         close(listener);
         return;
     }
-    dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
-                     (void *)(intptr_t)listener, NPSServe);
+    @autoreleasepool {
+        NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
+                                                             inDomains:NSUserDomainMask].firstObject;
+        NSString *directory = [[support URLByAppendingPathComponent:@"NPS" isDirectory:YES] path];
+        NSString *password = directory == nil ? nil : NPSPrepareLocalLogin(directory);
+        NPSLaunchContext *launch = password == nil ? NULL : calloc(1, sizeof(NPSLaunchContext));
+        if (launch == NULL) {
+            NSLog(@"NPS could not prepare its local profile");
+            close(listener);
+            return;
+        }
+        launch->listener = listener;
+        launch->directory = CFBridgingRetain(directory);
+        launch->password = CFBridgingRetain(password);
+        dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), launch, NPSServe);
+    }
 }
