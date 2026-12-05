@@ -9,12 +9,14 @@ import shutil
 import struct
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 
 MSM_BUNDLE_ID = "com.bigbluebubble.My-Singing-Monsters"
 AUTH_KEYS = ("BBB_AUTH_SERVER", "BBB_AUTH2_SERVER")
 PLIST_PATH = re.compile(r"Payload/[^/]+\.app/Info\.plist")
+OFFLINE_ORIGIN = "http://127.0.0.1:18083/"
+OFFLINE_FRAMEWORK = b"@rpath/NPSRuntime.framework/NPSRuntime\0"
 
 
 def server_url(value):
@@ -70,7 +72,37 @@ def verify_executable(archive, name):
         raise ValueError("Expected an already unencrypted iOS executable.")
 
 
-def configure(source, output, endpoint, bundle_id):
+def link_offline_framework(binary):
+    _, _, _, _, count, size, _, _ = struct.unpack_from("<8I", binary)
+    offset = 32
+    sections = []
+    has_framework_rpath = False
+    for _ in range(count):
+        command, length = struct.unpack_from("<II", binary, offset)
+        if command == 0x19:  # LC_SEGMENT_64
+            section_count = struct.unpack_from("<I", binary, offset + 64)[0]
+            if 72 + section_count * 80 > length:
+                raise ValueError("Invalid Mach-O segment sections.")
+            for index in range(section_count):
+                section_pos = offset + 72 + index * 80
+                file_offset = struct.unpack_from("<I", binary, section_pos + 48)[0]
+                if file_offset:
+                    sections.append(file_offset)
+        if command == 0x8000001C:  # LC_RPATH
+            path_pos = struct.unpack_from("<I", binary, offset + 8)[0]
+            path = binary[offset + path_pos:offset + length].split(b"\0", 1)[0]
+            has_framework_rpath |= path == b"@executable_path/Frameworks"
+        offset += length
+    load_size = (24 + len(OFFLINE_FRAMEWORK) + 7) & ~7
+    limit = offset + load_size
+    if not has_framework_rpath or not sections or limit > min(sections) or any(binary[offset:limit]):
+        raise ValueError("The executable has no compatible framework search path or header space.")
+    load = struct.pack("<6I", 0xC, load_size, 24, 0, 0x10000, 0x10000)
+    binary[offset:limit] = (load + OFFLINE_FRAMEWORK).ljust(load_size, b"\0")
+    struct.pack_into("<II", binary, 16, count + 1, size + load_size)
+
+
+def configure(source, output, endpoint, bundle_id, runtime=None):
     if source.resolve() == output.resolve() or output.exists():
         raise ValueError("Choose a new output path.")
     if not re.fullmatch(r"[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+", bundle_id):
@@ -97,7 +129,9 @@ def configure(source, output, endpoint, bundle_id):
         executable = info.get("CFBundleExecutable")
         if not executable or PurePosixPath(executable).name != executable:
             raise ValueError("Invalid main executable name.")
-        verify_executable(original, f"{PurePosixPath(plist_name).parent}/{executable}")
+        app = PurePosixPath(plist_name).parent
+        executable_path = f"{app}/{executable}"
+        verify_executable(original, executable_path)
         for key in AUTH_KEYS:
             info[key] = endpoint
         info["CFBundleIdentifier"] = bundle_id
@@ -105,6 +139,21 @@ def configure(source, output, endpoint, bundle_id):
         info["NSLocalNetworkUsageDescription"] = (
             "Connect to your Next Private Server on the local network."
         )
+        if runtime is not None:
+            if not (runtime / "Frameworks/NPSRuntime.framework/NPSRuntime").is_file():
+                raise ValueError("Build the offline runtime payload first.")
+            if not (runtime / "nps-runtime/server.py").is_file():
+                raise ValueError("The offline server is missing from the payload.")
+            info["CFBundleDisplayName"] = "MSM NPS Offline"
+            binary = bytearray(original.read(executable_path))
+            link_offline_framework(binary)
+            additions = {
+                f"{app}/{file.relative_to(runtime).as_posix()}": file
+                for file in runtime.rglob("*")
+                if file.is_file()
+            }
+            if additions.keys() & set(names):
+                raise ValueError("Offline runtime file conflicts with the input IPA.")
 
         with TemporaryDirectory(dir=output.parent, ignore_cleanup_errors=True) as staging:
             partial = Path(staging) / output.name
@@ -113,9 +162,14 @@ def configure(source, output, endpoint, bundle_id):
                 for item in original.infolist():
                     if item.filename == plist_name:
                         patched.writestr(copy(item), plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
+                    elif runtime is not None and item.filename == executable_path:
+                        patched.writestr(copy(item), binary)
                     else:
                         with original.open(item) as reader, patched.open(copy(item), "w") as writer:
                             shutil.copyfileobj(reader, writer, length=1024 * 1024)
+                if runtime is not None:
+                    for name, file in sorted(additions.items()):
+                        patched.write(file, name, compress_type=ZIP_DEFLATED)
             partial.rename(output)
     print(f"MSM {info['CFBundleShortVersionString']} configured for {endpoint}")
     print(f"{output} requires signing before installation.")
@@ -125,11 +179,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--server", type=server_url, required=True)
-    parser.add_argument("--bundle-id", default="com.ss1ned.nps.msm")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--server", type=server_url)
+    mode.add_argument("--offline-runtime", type=Path)
+    parser.add_argument("--bundle-id")
     args = parser.parse_args()
     try:
-        configure(args.source, args.output, args.server, args.bundle_id)
+        default_id = "com.ss1ned.nps.msm.offline" if args.offline_runtime else "com.ss1ned.nps.msm"
+        configure(
+            args.source, args.output, args.server or OFFLINE_ORIGIN,
+            args.bundle_id or default_id, args.offline_runtime,
+        )
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
 

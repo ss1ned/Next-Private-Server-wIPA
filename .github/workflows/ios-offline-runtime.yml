@@ -16,7 +16,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe1e67247de1e5688ea129005
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - name: Download CPython iOS support
         run: |
           curl -fL --retry 3 https://github.com/beeware/Python-Apple-support/releases/download/3.13-b18/Python-3.13-iOS-support.b18.tar.gz -o python-ios.tar.gz
@@ -39,7 +39,7 @@ jobs:
           xcrun vtool -show-build "$frame/NPSRuntime"
           xcrun otool -L "$frame/NPSRuntime" | grep -F '@rpath/Python.framework/Python'
           ditto -c -k --keepParent "$frame" build/NPSRuntime.zip
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: NPSRuntime-iphoneos-arm64
           path: build/NPSRuntime.zip

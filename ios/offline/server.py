@@ -4,7 +4,6 @@ import json
 import logging
 import os
 from pathlib import Path
-import secrets
 import shutil
 import socket
 import sys
@@ -12,6 +11,7 @@ import sys
 
 ACCOUNT = "NPSiOSLocal"
 TEST_EMAIL = "nps-ios@example.com"
+LOCAL_PASSWORD = "OfflineNps100"
 
 
 def seed_json(path, value):
@@ -35,7 +35,7 @@ def prepare(base, defaults, port):
     seed_json(base / "Accounts.json", [{
         "username": ACCOUNT,
         "email": TEST_EMAIL,
-        "password": secrets.token_urlsafe(18),
+        "password": LOCAL_PASSWORD,
         "user_id": str(player_id),
         "user_game_id": ACCOUNT,
     }])
