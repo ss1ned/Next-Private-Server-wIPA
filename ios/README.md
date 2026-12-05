@@ -9,6 +9,6 @@ python ios/serve_lan_game.py --launcher NPS-Launcher-v15.2-android.apk --data-di
 python ios/configure_game_ipa.py MSM.ipa MSM-NPS-LAN.ipa --server http://192.168.0.3:18083
 ```
 
-Use the actual address and subnet of the server on a trusted LAN. Sign and install the output through SideStore, then allow local network access on the iPhone. Use the local guest profile for the first run.
+Use the actual address and subnet of the server on a trusted LAN. Sign and install the output through SideStore, then allow local network access on the iPhone. On the MSM 5.7.6 login screen, choose email login and use the test email and generated password from the LAN test directory's `Accounts.json`.
 
-The server test checks `pregame_setup.php`, the guest token, the download manifest, WebSocket login, and the starter player response. An iPhone run must also confirm that the client loads the island and that gameplay changes persist after reopening the app.
+The server test checks `pregame_setup.php`, the test account token, the download manifest, WebSocket login, and the starter player response. An iPhone run must also confirm that the client loads the island and that gameplay changes persist after reopening the app.

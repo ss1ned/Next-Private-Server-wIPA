@@ -47,7 +47,7 @@ def prepare(base, launcher, host, port):
         player_id = json.loads(save.read_text(encoding="utf-8"))["player_object"]["user_id"]
         write_json(accounts, [{
             "username": ACCOUNT,
-            "email": "nps-ios@example.invalid",
+            "email": "nps-ios@example.com",
             "password": secrets.token_urlsafe(18),
             "user_id": str(player_id),
             "user_game_id": ACCOUNT,
