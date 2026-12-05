@@ -5,3 +5,6 @@ Config.json
 Files/
 nps_debug.log
 Whitelist.json
+*.ipa
+*.apk
+local-ios-save/
