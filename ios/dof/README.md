@@ -16,12 +16,12 @@ diamonds. It retains the upstream starter level and tutorial state.
 
 Use Dawn of Fire 4.3.0 with an already unencrypted iOS executable, the NPS
 15.2 launcher APK for its DoF server data, the BeeWare Python 3.13 b18 iOS
-support archive, and the standalone NPSRuntime with the three-argument server
+support archive, UnityPy on the build host, and the standalone NPSRuntime with the three-argument server
 ABI. The original NPS offline test uses that runtime. The MSM AutoLogin
 runtime uses an incompatible ABI.
 
 ```text
-python ios/dof/assemble_ipa.py DawnOfFire.ipa MSM-DoF-NPS-4.3.0-DLC18563.ipa --python Python-3.13-iOS-support.b18.tar.gz --native NPSRuntime.zip --launcher NPS-Launcher-v15.2-android.apk --dlc-dir matching-dlc --catalog publisher-dlc
+python ios/dof/assemble_ipa.py DawnOfFire.ipa MSM-DoF-NPS-4.3.0-SaveSync.ipa --python Python-3.13-iOS-support.b18.tar.gz --native NPSRuntime.zip --launcher NPS-Launcher-v15.2-android.apk --dlc-dir matching-dlc --catalog publisher-dlc
 ```
 
 Install through SideStore under the same app identity for future updates.
@@ -75,3 +75,21 @@ addresses, including retrieval of the publisher's updated icons,
 guest auth and persistence when updating a test4 save. The user confirmed
 that Dawn of Fire 4.3.0 with DLC 18563 runs on their iPhone 16 Pro after
 installation through SideStore.
+
+## Save sync and Monster Wants
+
+Before a game login, the iOS runtime reads the existing profile's
+`Documents/playerState` saves. It validates the profile identity and
+decodes the game's SMPL/LZ4 JSON containers. The runtime imports changed
+sections with the rest of the local NPS save. The spinner state, inventory,
+quests, islands, structures and monster levels come from the native
+snapshots. Missing or unreadable sections keep their previous data.
+Existing Android and desktop saves continue through the original bridge.
+
+When a Continent monster lacks an order, the local bridge adds a quest
+with an eligible item from the installed DLC database and a player XP
+reward. Existing native orders, goals and rewards are retained.
+The host test used a copy of actual LiveContainer saves and verified
+restored player level and XP, castle and fed-monster state, spinner data,
+Monster Wants and a second login across separate runtime launches.
+A LiveContainer update should use the existing guest data container.

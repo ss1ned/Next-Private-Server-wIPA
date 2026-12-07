@@ -32,7 +32,8 @@ def stage_dof(launcher, output):
     resources = output / "nps-runtime"
     (resources / "nps").mkdir()
     shutil.copyfile(ROOT / "py/dof_bridge.py", resources / "nps/dof_bridge.py")
-    shutil.copyfile(ROOT / "ios/dof/server.py", resources / "server.py")
+    for name in ("server.py", "progress.py"):
+        shutil.copyfile(ROOT / "ios/dof" / name, resources / name)
     shutil.copyfile(ROOT / "LICENSE.md", resources / "NPS-LICENSE.md")
     auth_path = f"auth/api/{secrets.token_urlsafe(24)}/"
     (resources / "auth-path").write_text(auth_path, encoding="ascii")
@@ -107,6 +108,37 @@ def stage_catalog(ipa, directory, output):
     print(f"DLC {version}: all {len(sizes)} packages staged, including {updated} catalog updates.")
 
 
+def stage_order_items(source, output):
+    import UnityPy
+
+    with ZipFile(source) as ipa:
+        candidates = [name for name in ipa.namelist() if name.endswith("/Data/Raw/DLC/static_data.unity3d")]
+        if len(candidates) != 1:
+            raise ValueError("Expected the Dawn of Fire static data bundle.")
+        updated = output / "nps-runtime/dlc-catalog/static_data.unity3d"
+        bundle = updated.read_bytes() if updated.is_file() else ipa.read(candidates[0])
+    assets = UnityPy.load(bundle)
+    classes = {
+        entry.path_id: entry.parse_as_dict()["m_ClassName"]
+        for entry in assets.objects if entry.type.name == "MonoScript"
+    }
+    items = []
+    for entry in assets.objects:
+        if entry.type.name != "MonoBehaviour":
+            continue
+        item = entry.parse_as_dict()
+        script = item.get("m_Script", {}).get("m_PathID")
+        if (classes.get(script) == "EntityStatic" and item.get("inventoryVisible")
+            and item.get("includeInOrders") and not item.get("isLocked")):
+            items.append({"id": item["databaseId"], "level": item["level"]})
+    if not items:
+        raise ValueError("No eligible Monster Wants items in the static data.")
+    items.sort(key=lambda item: item["id"])
+    (output / "nps-runtime/defaults/order-items.json").write_text(
+        json.dumps(items), encoding="utf-8"
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
@@ -131,9 +163,10 @@ def main():
                 stage_dlc(args.source, args.dlc_dir, payload)
             if args.catalog is not None:
                 stage_catalog(args.source, args.catalog, payload)
+            stage_order_items(args.source, payload)
             configure(args.source, args.output, OFFLINE_ORIGIN, "com.ss1ned.nps.dof",
                       payload, dof_auth_path=auth_path)
-    except (KeyError, OSError, ValueError) as error:
+    except (ImportError, KeyError, OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
 
 

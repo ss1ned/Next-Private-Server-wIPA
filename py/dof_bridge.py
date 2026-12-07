@@ -26,6 +26,7 @@ CLIENT_VERSION = 18343
 DLC_VERSION = 18437
 DLC_ADDRESS = "https://dlc2.bbbgame.net/monster_babies/dlc/00018437-93908becfd29/android/"
 TRACE_TRAFFIC = True
+PREPARE_LOGIN = None
 
 CURRENCY_COINS = 4
 CURRENCY_DIAMONDS = 5
@@ -1289,7 +1290,10 @@ def handle_check_dlc():
 
 def handle_auth_login(device_id, bbb_device_id):
     save = load_or_create_save(device_id, bbb_device_id)
-    repair_islands(save)
+    if PREPARE_LOGIN is None:
+        repair_islands(save)
+    else:
+        PREPARE_LOGIN(save)
     raise_monster_levels(save)
     clamp_inventory(save)
     repair_order_timers(save)

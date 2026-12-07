@@ -1,5 +1,6 @@
 """Run the NPS Dawn of Fire bridge on the iOS runtime's loopback socket."""
 
+from functools import partial
 import hmac
 import json
 import logging
@@ -11,6 +12,8 @@ import socket
 import sys
 from http.server import ThreadingHTTPServer
 from urllib.parse import urlsplit
+
+from progress import prepare_login
 
 
 BUILD = 18537
@@ -81,6 +84,8 @@ def serve(listener, data_path, resource_path):
 
         manifest = json.loads((catalog / "bundles.json").read_text(encoding="utf-8"))
         documents = Path(data_path).parents[2] / "Documents"
+        order_items = json.loads((resources / "defaults" / "order-items.json").read_text(encoding="utf-8"))
+        dof_bridge.PREPARE_LOGIN = partial(prepare_login, documents, order_items, dof_bridge.repair_islands)
         documents.mkdir(parents=True, exist_ok=True)
         with (documents / "NPS-DoF-Diagnostics.txt").open("w", encoding="utf-8", buffering=1) as log:
             handler = logging.StreamHandler(log)
@@ -205,6 +210,6 @@ def run_bridge(bound, bridge, asset_directory, catalog, manifest, auth_prefix):
         server.socket.close()
         server.socket = bound
         server.server_name, server.server_port = bound.getsockname()
-        diagnostics.info("Dawn of Fire 4.3.0 (%s), DLC %s; NPS %s:%s",
+        diagnostics.info("Dawn of Fire 4.3.0 (%s), DLC %s, save sync; NPS %s:%s",
                          BUILD, bridge.DLC_VERSION, *bound.getsockname())
         server.serve_forever()
