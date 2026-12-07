@@ -103,7 +103,7 @@ def link_offline_framework(binary):
     struct.pack_into("<II", binary, 16, count + 1, size + load_size)
 
 
-def configure(source, output, endpoint, bundle_id, runtime=None, *, dawn_of_fire=False):
+def configure(source, output, endpoint, bundle_id, runtime=None, *, dof_auth_path=None):
     if source.resolve() == output.resolve() or output.exists():
         raise ValueError("Choose a new output path.")
     if not re.fullmatch(r"[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+", bundle_id):
@@ -123,7 +123,7 @@ def configure(source, output, endpoint, bundle_id, runtime=None, *, dawn_of_fire
             raise ValueError("Expected exactly one iOS application in Payload.")
         plist_name = candidates[0]
         info = plistlib.loads(original.read(plist_name))
-        if dawn_of_fire:
+        if dof_auth_path is not None:
             if info.get("CFBundleIdentifier") != DOF_BUNDLE_ID or info.get(
                 "CFBundleShortVersionString"
             ) != "4.3.0":
@@ -139,13 +139,13 @@ def configure(source, output, endpoint, bundle_id, runtime=None, *, dawn_of_fire
         executable_path = f"{app}/{executable}"
         verify_executable(original, executable_path)
         replacements = {}
-        display_name = "DoF NPS" if dawn_of_fire else "MSM NPS"
-        if dawn_of_fire:
+        display_name = "DoF NPS" if dof_auth_path is not None else "MSM NPS"
+        if dof_auth_path is not None:
             server_config = f"{app}/Data/Raw/server.txt"
             config = original.read(server_config).decode("utf-8")
             if [line.partition("=")[0] for line in config.splitlines()] != ["SERVER", "AUTH"]:
                 raise ValueError("Unexpected Dawn of Fire server configuration.")
-            replacements[server_config] = f"SERVER={endpoint}\nAUTH={endpoint}\n".encode("utf-8")
+            replacements[server_config] = f"SERVER={endpoint}\nAUTH={endpoint}{dof_auth_path}\n".encode("utf-8")
             if runtime is not None:
                 info["UIFileSharingEnabled"] = True
                 info["LSSupportsOpeningDocumentsInPlace"] = True

@@ -1547,6 +1547,17 @@ class DofHandler(BaseHTTPRequestHandler):
                         and u == save.get("username")
                         and p == save.get("password")
                     ):
+                        if PLATFORM == "ios":
+                            matches.append({
+                                "account_id": save["account_id"],
+                                "user_game_ids": [save["user_game_id"]],
+                                "logins": [{
+                                    "username": save["username"],
+                                    "password": save["password"],
+                                    "login_type": "anon",
+                                }],
+                            })
+                            break
                         matches.append({"u": save["username"], "t": "anon"})
             self._send({"ok": True, "accounts": json.dumps(matches)})
             return
@@ -1579,6 +1590,7 @@ class DofHandler(BaseHTTPRequestHandler):
         if segment == "token":
             q = dict(parse_qs(body_text))
             username = (q.get("u") or [""])[0]
+            password = (q.get("p") or [""])[0]
             match = None
             active = _manifest_active_device() or _active_device_id
             if active:
@@ -1592,8 +1604,11 @@ class DofHandler(BaseHTTPRequestHandler):
                     ),
                     None,
                 )
-            if match is None:
-                self._send({"ok": False}, "unknown user")
+            if match is None or (PLATFORM == "ios" and (
+                username != match["username"]
+                or not secrets.compare_digest(password.encode("utf-8"), match["password"].encode("utf-8"))
+            )):
+                self._send({"ok": False}, "invalid login")
                 return
             token = secrets.token_urlsafe(64)
             match["access_token"] = token

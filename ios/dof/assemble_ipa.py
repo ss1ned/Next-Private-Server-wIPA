@@ -3,6 +3,7 @@
 import argparse
 from hashlib import sha256
 from pathlib import Path
+import secrets
 import shutil
 import sys
 from tempfile import TemporaryDirectory
@@ -30,10 +31,13 @@ def stage_dof(launcher, output):
     shutil.copyfile(ROOT / "py/dof_bridge.py", resources / "nps/dof_bridge.py")
     shutil.copyfile(ROOT / "ios/dof/server.py", resources / "server.py")
     shutil.copyfile(ROOT / "LICENSE.md", resources / "NPS-LICENSE.md")
+    auth_path = f"auth/api/{secrets.token_urlsafe(24)}/"
+    (resources / "auth-path").write_text(auth_path, encoding="ascii")
     with ZipFile(launcher) as apk:
         for entry, relative in FIXTURES.items():
             with apk.open(entry) as source:
                 copy_entry(resources / "defaults" / relative, source)
+    return auth_path
 
 
 def main():
@@ -53,9 +57,9 @@ def main():
             payload = Path(temp)
             stage_python(args.python, payload)
             stage_native(args.native, payload)
-            stage_dof(args.launcher, payload)
+            auth_path = stage_dof(args.launcher, payload)
             configure(args.source, args.output, OFFLINE_ORIGIN, "com.ss1ned.nps.dof",
-                      payload, dawn_of_fire=True)
+                      payload, dof_auth_path=auth_path)
     except (KeyError, OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
 

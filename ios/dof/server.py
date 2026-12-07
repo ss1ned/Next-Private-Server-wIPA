@@ -1,5 +1,6 @@
 """Run the NPS Dawn of Fire bridge on the iOS runtime's loopback socket."""
 
+import hmac
 import json
 import logging
 import os
@@ -13,10 +14,11 @@ from urllib.parse import urlsplit
 
 BUILD = 18537
 LOCAL_DEVICE = "nps-ios-local"
-LOCAL_ROUTES = frozenset({
-    "anon_account", "existing_accounts", "game_config", "msm2auth", "msm2rh",
-    "token", "nps_state", "nps_server_address",
-})
+AUTH_ROUTES = frozenset({"anon_account", "existing_accounts", "game_config", "token"})
+GAME_ROUTES = frozenset({"msm2auth", "msm2rh", "nps_state", "nps_server_address"})
+WEBVIEW_ORIGINS = frozenset({"null", "file://"})
+AUTH_METHODS = frozenset({"GET", "POST"})
+AUTH_HEADERS = frozenset({"authorization", "content-type"})
 diagnostics = logging.getLogger("nps.dof.ios")
 
 
@@ -37,6 +39,7 @@ def seed_data(resources, state):
 def serve(listener, data_path, resource_path):
     resources = Path(resource_path)
     support = Path(data_path) / "DoF"
+    auth_prefix = "/" + (resources / "auth-path").read_text(encoding="ascii")
     with socket.socket(fileno=listener) as bound:
         host, port = bound.getsockname()
         if host != "127.0.0.1":
@@ -64,23 +67,66 @@ def serve(listener, data_path, resource_path):
             diagnostics.addHandler(handler)
             diagnostics.setLevel(logging.INFO)
             try:
-                run_bridge(bound, dof_bridge, asset_directory, manifest)
+                run_bridge(bound, dof_bridge, asset_directory, manifest, auth_prefix)
             finally:
                 diagnostics.removeHandler(handler)
 
 
-def run_bridge(bound, bridge, asset_directory, manifest):
+def run_bridge(bound, bridge, asset_directory, manifest, auth_prefix):
     class LocalHandler(bridge.DofHandler):
+        def auth_endpoint(self):
+            path = urlsplit(getattr(self, "path", "")).path.rstrip("/")
+            prefix, _, endpoint = path.rpartition("/")
+            if endpoint in AUTH_ROUTES and hmac.compare_digest(
+                (prefix + "/").encode("utf-8"), auth_prefix.encode("utf-8")
+            ):
+                return endpoint
+            return None
+
         def route(self):
             parts = urlsplit(self.path).path.strip("/").split("/")
             if parts[0] == "dlc":
                 self.send_dlc(parts)
                 return
-            if parts[-1] not in LOCAL_ROUTES:
-                # Keep the upstream behavior for extra DoF client routes.
+            if parts[0] == "auth" or parts[-1] in AUTH_ROUTES:
+                if not self.auth_endpoint():
+                    self.send_error(404)
+                    return
+                if self.headers.get("Origin") not in (None, *WEBVIEW_ORIGINS):
+                    self.send_error(403)
+                    return
+            elif parts[-1] not in GAME_ROUTES:
+                # Keep the upstream behavior for extra native game routes.
                 diagnostics.info("Unmapped game route")
             with bridge._save_lock:
                 super().route()
+
+        def end_headers(self):
+            if self.auth_endpoint():
+                self.send_header("Vary", "Origin")
+                origin = self.headers.get("Origin")
+                if origin in WEBVIEW_ORIGINS:
+                    self.send_header("Access-Control-Allow-Origin", origin)
+            super().end_headers()
+
+        def do_OPTIONS(self):
+            origin = self.headers.get("Origin")
+            method = self.headers.get("Access-Control-Request-Method")
+            headers = {
+                value.strip().lower() for value in
+                self.headers.get("Access-Control-Request-Headers", "").split(",") if value.strip()
+            }
+            if not self.auth_endpoint():
+                self.send_error(404)
+                return
+            if origin not in WEBVIEW_ORIGINS or method not in AUTH_METHODS or headers - AUTH_HEADERS:
+                self.send_error(403)
+                return
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST")
+            if headers:
+                self.send_header("Access-Control-Allow-Headers", ", ".join(sorted(headers)))
+            self.end_headers()
 
         def _send(self, body_obj, log_note=""):
             if isinstance(body_obj, list):
@@ -116,8 +162,14 @@ def run_bridge(bound, bridge, asset_directory, manifest):
                 self.send_error(405)
 
         def log_request(self, code="-", size="-"):
-            parts = urlsplit(self.path).path.strip("/").split("/")
-            route = parts[-1] if parts[-1] in LOCAL_ROUTES else "dlc" if parts[0] == "dlc" else "other"
+            parts = urlsplit(getattr(self, "path", "")).path.strip("/").split("/")
+            route = self.auth_endpoint()
+            if route is not None:
+                origin = self.headers.get("Origin")
+                origin_kind = "webview" if origin in WEBVIEW_ORIGINS else "other" if origin else "none"
+                diagnostics.info("%s %s %s origin=%s", self.command, route, code, origin_kind)
+                return
+            route = parts[-1] if parts[-1] in GAME_ROUTES else "dlc" if parts[0] == "dlc" else "other"
             diagnostics.info("%s %s %s", self.command, route, code)
 
     with ThreadingHTTPServer(bound.getsockname(), LocalHandler, bind_and_activate=False) as server:
