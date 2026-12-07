@@ -13,7 +13,7 @@ import sys
 from http.server import ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from progress import LiveIslandCheckpoint, castle_commands, prepare_login
+from progress import LiveCheckpoint, prepare_login, submit_island_commands
 
 
 BUILD = 18537
@@ -86,12 +86,12 @@ def serve(listener, data_path, resource_path):
         documents = Path(data_path).parents[2] / "Documents"
         defaults = resources / "defaults"
         order_items = json.loads((defaults / "order-items.json").read_text(encoding="utf-8"))
-        upgrades = json.loads((defaults / "castle-upgrades.json").read_text(encoding="utf-8"))
+        upgrades = json.loads((defaults / "structure-upgrades.json").read_text(encoding="utf-8"))
         dof_bridge.PREPARE_LOGIN = partial(
-            prepare_login, documents, order_items, upgrades, dof_bridge.repair_islands
+            prepare_login, documents, order_items, upgrades, dof_bridge
         )
-        dof_bridge.PROGRESS_COMMANDS = partial(castle_commands, upgrades)
-        checkpoint = LiveIslandCheckpoint(documents, dof_bridge, LOCAL_DEVICE)
+        dof_bridge.PROGRESS_COMMANDS = partial(submit_island_commands, upgrades, dof_bridge)
+        checkpoint = LiveCheckpoint(documents, dof_bridge, LOCAL_DEVICE)
         documents.mkdir(parents=True, exist_ok=True)
         with (documents / "NPS-DoF-Diagnostics.txt").open("w", encoding="utf-8", buffering=1) as log:
             handler = logging.StreamHandler(log)
@@ -220,6 +220,6 @@ def run_bridge(bound, bridge, asset_directory, catalog, manifest, auth_prefix, c
         server.socket.close()
         server.socket = bound
         server.server_name, server.server_port = bound.getsockname()
-        diagnostics.info("Dawn of Fire 4.3.0 (%s), DLC %s, island checkpoints; NPS %s:%s",
+        diagnostics.info("Dawn of Fire 4.3.0 (%s), DLC %s, structure saves; NPS %s:%s",
                          BUILD, bridge.DLC_VERSION, *bound.getsockname())
         server.serve_forever(poll_interval=0.25)

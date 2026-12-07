@@ -123,24 +123,37 @@ def stage_progress_rules(source, output):
         for entry in assets.objects if entry.type.name == "MonoScript"
     }
     items = []
-    upgrades = {}
+    recipes = {}
+    structures = {}
     for entry in assets.objects:
         if entry.type.name != "MonoBehaviour":
             continue
         item = entry.parse_as_dict()
         script = item.get("m_Script", {}).get("m_PathID")
-        castle_upgrade = re.fullmatch(r"Recipe_Castle_upgrade([0-9]+)", item.get("m_Name", ""))
-        if classes.get(script) == "RecipeStatic" and castle_upgrade:
-            upgrades[item["databaseId"]] = int(castle_upgrade[1])
+        kind = classes.get(script, "")
+        if kind == "RecipeStatic":
+            for reward in item.get("rewards", []):
+                if reward["entity"]["id"] == 547 and reward["count"] > 0:
+                    recipes[item["databaseId"]] = reward["count"]
+        elif kind.startswith("Structure"):
+            book = [row["id"] for row in item.get("recipeBook", {}).get("recipes", [])]
+            structures[item["databaseId"]] = (book, item.get("upgradeRecipe", {}).get("id", 0))
         if (classes.get(script) == "EntityStatic" and item.get("inventoryVisible")
             and item.get("includeInOrders") and not item.get("isLocked")):
             items.append({"id": item["databaseId"], "level": item["level"]})
+    upgrades = {}
+    for database, (book, repeatable) in structures.items():
+        targets = {recipe: recipes[recipe] for recipe in book if recipe in recipes}
+        if repeatable:
+            targets[repeatable] = 0
+        upgrades[database] = targets
+    upgrades = {key: value for key, value in upgrades.items() if value}
     if not items or not upgrades:
-        raise ValueError("DLC static data lacks Monster Wants items or castle upgrade recipes.")
+        raise ValueError("DLC static data lacks Monster Wants items or building upgrade recipes.")
     items.sort(key=lambda item: item["id"])
     defaults = output / "nps-runtime/defaults"
     (defaults / "order-items.json").write_text(json.dumps(items), encoding="utf-8")
-    (defaults / "castle-upgrades.json").write_text(json.dumps(upgrades), encoding="utf-8")
+    (defaults / "structure-upgrades.json").write_text(json.dumps(upgrades), encoding="utf-8")
 
 
 def main():

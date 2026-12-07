@@ -10,8 +10,10 @@ import struct
 
 XP_ITEM = 149
 CONTINENT = 1
-CASTLE = 286
 PURCHASE_AND_RUN = 101
+ENTITY_BUY = 1100
+ENTITY_SELL = 1102
+STRUCTURE_ADD_SLOT = 1105
 CRAFT_ADD = 1600
 CRAFT_COLLECT = 1601
 CRAFT_CANCEL = 1606
@@ -108,40 +110,101 @@ def nonnegative(value):
 
 def entities(islands):
     for island in islands.get("islands", ()):
-        for kind in ("monsters", "structures"):
+        for kind in ("monsters", "structures", "decorations"):
             for entity in island.get(kind, ()):
                 yield (island["id"], kind, entity["instance_id"], entity["databasae_id"]), entity
 
 
-def preserve_island_levels(destination, source):
-    old = dict(entities(source))
-    changed = 0
-    for key, entity in entities(destination):
-        prior = old.get(key)
-        if prior is None:
-            continue
-        previous = nonnegative(prior.get("level")), nonnegative(prior.get("xp"))
-        current = nonnegative(entity.get("level")), nonnegative(entity.get("xp"))
-        if previous <= current:
-            continue
+def preserve_entity_progress(entity, prior, kind):
+    previous = nonnegative(prior.get("level")), nonnegative(prior.get("xp"))
+    current = nonnegative(entity.get("level")), nonnegative(entity.get("xp"))
+    changed = previous > current
+    slots = max(
+        nonnegative((entity.get("craft") or {}).get("slots")),
+        nonnegative((prior.get("craft") or {}).get("slots")),
+    )
+    if changed:
         entity["level"] = previous[0]
-        if key[1] == "monsters":
+        if kind == "monsters":
             entity["xp"] = previous[1]
-        elif "craft" in prior:
+    if kind == "structures":
+        if "craft" not in entity and "craft" in prior:
             entity["craft"] = deepcopy(prior["craft"])
-        changed += 1
+            changed = True
+        current_craft = entity.get("craft")
+        if isinstance(current_craft, dict) and slots > nonnegative(current_craft.get("slots")):
+            current_craft["slots"] = slots
+            changed = True
     return changed
 
 
-def castle_commands(upgrades, save, commands):
-    castles = {
-        entity["instance_id"]: entity
+def placement(island_id, kind, entity):
+    return (island_id, kind, entity["databasae_id"],
+            entity.get("grid_id"), entity.get("x"), entity.get("y"))
+
+
+def merge_islands(save, snapshot, merge_into_save):
+    current = save["sync_data"]["islands"]
+    baseline = save.get("ios_island_baseline")
+    if baseline is None:
+        baseline = deepcopy(current)
+    native_baseline = deepcopy(snapshot)
+    built = {tuple(key) for key in save.get("ios_placed_entities", [])}
+    sold = {tuple(key) for key in save.get("ios_sold_entities", [])}
+    for island in snapshot["islands"]:
+        for kind in ("structures", "monsters", "decorations"):
+            if kind in island:
+                island[kind] = [e for e in island[kind]
+                    if (island["id"], kind, e["instance_id"], e["databasae_id"]) not in sold]
+    areas = {island["id"]: island for island in snapshot["islands"]}
+    baseline_keys = {key for key, _ in entities(baseline)}
+    native = dict(entities(snapshot))
+    placements = {placement(key[0], key[1], entity): (key, entity) for key, entity in native.items()}
+    # A provisional purchase can get a different instance ID on the client.
+    # Carry its progress into the actual entity and remove the provisional copy.
+    replaced = set()
+    for key, entity in entities(current):
+        if key in native:
+            preserve_entity_progress(native[key], entity, key[1])
+            if key not in baseline_keys:
+                replaced.add(key)
+        else:
+            match = placements.get(placement(key[0], key[1], entity))
+            if match is not None and (key in built or key not in baseline_keys):
+                preserve_entity_progress(match[1], entity, key[1])
+                replaced.add(key)
+                if key in built:
+                    built.remove(key)
+                    built.add(match[0])
+            elif key in built and key[0] in areas:
+                areas[key[0]].setdefault(key[1], []).append(deepcopy(entity))
+            elif key in baseline_keys:
+                replaced.add(key)
+    for island in current["islands"]:
+        for kind in ("monsters", "structures", "decorations"):
+            if kind in island:
+                island[kind][:] = [
+                    e for e in island[kind]
+                    if (island["id"], kind, e["instance_id"], e["databasae_id"]) not in replaced
+                ]
+
+    # Keep a separate baseline so a later native snapshot only changes what
+    # the game actually changed after its previous checkpoint.
+    merge_into_save(save, {"islands": baseline}, {"islands": snapshot})
+    save["ios_island_baseline"] = native_baseline
+    save["ios_placed_entities"] = [list(key) for key in sorted(built)]
+
+
+def structure_commands(upgrades, save, commands):
+    structures = {
+        entity["instance_id"]: (database, entity)
         for (_, kind, _, database), entity in entities(save["sync_data"]["islands"])
-        if kind == "structures" and database == CASTLE
+        if kind == "structures"
     }
-    if not castles:
+    if not structures:
         return
-    events = save.setdefault("ios_castle_upgrades", {})
+    previous = save.pop("ios_castle_upgrades", {})
+    events = save.setdefault("ios_structure_upgrades", previous)
     for command in commands:
         if command.get("command") == PURCHASE_AND_RUN:
             command = command.get("child")
@@ -149,31 +212,115 @@ def castle_commands(upgrades, save, commands):
                 continue
         entity_id = command.get("entity")
         timestamp = nonnegative(command.get("when"))
-        if entity_id not in castles or not timestamp:
+        if entity_id not in structures or not timestamp:
             continue
         code = command.get("command")
-        if code not in (CRAFT_ADD, CRAFT_COLLECT, CRAFT_CANCEL):
+        if code not in (STRUCTURE_ADD_SLOT, CRAFT_ADD, CRAFT_COLLECT, CRAFT_CANCEL):
             continue
-        castle = castles[entity_id]
+        database, building = structures[entity_id]
         state = events.setdefault(str(entity_id), {})
-        if timestamp <= state.get("last", 0):
+        if code == STRUCTURE_ADD_SLOT:
+            if timestamp <= state.get("last_slot", 0):
+                continue
+            # A native checkpoint taken after this command already includes it.
+            if timestamp > save.get("ios_island_snapshot_ms", 0):
+                craft = building.get("craft")
+                if isinstance(craft, dict):
+                    craft["slots"] = nonnegative(craft.get("slots")) + 1
+            state["last_slot"] = timestamp
             continue
         if code == CRAFT_ADD:
-            target = upgrades.get(str(command.get("recipe")), 0)
-            if target <= nonnegative(castle.get("level")):
+            if timestamp <= state.get("last_add", state.get("last", 0)) or timestamp < state.get("last_finish", 0):
                 continue
-            state["target"] = target
+            target = upgrades.get(str(database), {}).get(str(command.get("recipe")))
+            if target is None:
+                continue
+            if target == 0 and timestamp > save.get("ios_island_snapshot_ms", 0):
+                target = nonnegative(building.get("level")) + 1
+            if target > nonnegative(building.get("level")):
+                state["target"] = target
+                state["last_add"] = timestamp
         elif command.get("slot") == 0:
+            if timestamp <= state.get("last_finish", state.get("last", 0)) or timestamp < state.get("last_add", 0):
+                continue
             target = state.pop("target", None)
-            if code == CRAFT_COLLECT and target is not None and target > castle["level"]:
-                castle["level"] = target
-                logger.info("Castle upgrade saved: instance=%s level=%s", entity_id, target)
-        else:
+            if target is not None:
+                if code == CRAFT_COLLECT and target > building["level"]:
+                    building["level"] = target
+                    logger.info("Building upgrade saved: instance=%s level=%s", entity_id, target)
+                state["last_finish"] = timestamp
+
+
+def place_purchased_entity(bridge, save, command, replay):
+    item = command.get("item")
+    if type(item) is not int or item <= 0:
+        return
+    kind = bridge._placeable_map().get(item) or "structure"
+    kind = {"monster": "monsters", "decoration": "decorations"}.get(kind, "structures")
+    islands = save["sync_data"]["islands"]["islands"]
+    target = next((island for island in islands if island.get("id") == command.get("island")), None)
+    if target is None:
+        return
+    grid, x, y = command.get("grid", 3), command.get("x", 0), command.get("y", 0)
+    when = nonnegative(command.get("when"))
+    purchase = json.dumps([when, target["id"], item, grid, x, y])
+    processed = save.setdefault("ios_purchase_events", {})
+    if purchase in processed:
+        return
+    placed = next((
+        e for e in target.get(kind, ())
+        if e.get("databasae_id") == item and (e.get("grid_id"), e.get("x"), e.get("y")) == (grid, x, y)
+    ), None)
+    if placed is None:
+        if replay and when <= save.get("ios_island_snapshot_ms", 0):
+            return
+        bridge._cmd_entity_buy(save, command, kind=kind)
+        placed = target[kind][-1]
+    key = [target["id"], kind, placed["instance_id"], item]
+    receipts = save.setdefault("ios_placed_entities", [])
+    if key not in receipts:
+        receipts.append(key)
+    processed[purchase] = True
+
+
+def sell_entity(bridge, save, command):
+    for key, _ in entities(save["sync_data"]["islands"]):
+        if key[2] != command.get("entity"):
             continue
-        state["last"] = timestamp
+        key = list(key)
+        receipts = save.setdefault("ios_placed_entities", [])
+        if key in receipts:
+            receipts.remove(key)
+        sold = save.setdefault("ios_sold_entities", [])
+        if key not in sold:
+            sold.append(key)
+        break
+    bridge._cmd_entity_sell(save, command)
 
 
-class LiveIslandCheckpoint:
+def submit_island_commands(upgrades, bridge, save, commands, replay=False):
+    extra = []
+    for command in commands:
+        if not isinstance(command, dict):
+            continue
+        if command.get("command") == PURCHASE_AND_RUN:
+            command = command.get("child")
+            if not isinstance(command, dict):
+                continue
+        code = command.get("command")
+        if code == ENTITY_BUY:
+            place_purchased_entity(bridge, save, command, replay)
+        elif code == ENTITY_SELL:
+            sell_entity(bridge, save, command)
+        elif not replay:
+            handler = bridge.COMMAND_HANDLERS.get(code)
+            if handler:
+                extra.extend(handler(save, command) or ())
+        structure_commands(upgrades, save, (command,))
+    return extra
+
+
+class LiveCheckpoint:
     def __init__(self, documents, bridge, device_id):
         self.documents = documents
         self.bridge = bridge
@@ -206,22 +353,19 @@ class LiveIslandCheckpoint:
             stamp = (path, info.st_mtime_ns, info.st_size)
             if stamp == self.last:
                 return
-            native, _ = read_snapshot(path)
-            if native is None or not isinstance(native.get("islands"), list):
-                return
             try:
                 if save is None:
                     save = json.loads(self.save_path.read_bytes())
-                changed = preserve_island_levels(save["sync_data"]["islands"], native)
-                if changed:
+                restored = restore_native_progress(self.documents, save, self.bridge.merge_into_save)
+                if restored:
                     self.bridge.write_save(save)
-                    logger.info("Live island checkpoint saved: %s entity upgrades", changed)
+                    logger.info("Live save checkpoint: %s sections", restored)
                 self.last = stamp
             except (OSError, KeyError, TypeError, ValueError):
-                logger.info("Could not import island checkpoint")
+                logger.info("Could not import live checkpoint")
 
 
-def restore_native_progress(documents, save):
+def restore_native_progress(documents, save, merge_into_save):
     profile = save.get("user_game_id", "")
     if not isinstance(profile, str) or not PROFILE_ID.fullmatch(profile):
         return 0
@@ -243,13 +387,19 @@ def restore_native_progress(documents, save):
         restored += 1
 
     for section, (filename, key, shape) in SECTIONS.items():
-        snapshot, digest = read_snapshot(directory / filename)
+        file = directory / filename
+        snapshot, digest = read_snapshot(file)
         if (snapshot is None or imported.get(section) == digest
             or not isinstance(snapshot.get(key), shape)):
             continue
         if section == "islands":
-            preserve_island_levels(snapshot, sync["islands"])
-        sync[section] = snapshot
+            merge_islands(save, snapshot, merge_into_save)
+            try:
+                save["ios_island_snapshot_ms"] = file.stat().st_mtime_ns // 1_000_000
+            except OSError:
+                pass
+        else:
+            sync[section] = snapshot
         imported[section] = digest
         restored += 1
 
@@ -324,15 +474,18 @@ def fill_monster_wants(save, order_items):
     return added
 
 
-def prepare_login(documents, order_items, upgrades, repair_islands, save):
-    restored = restore_native_progress(documents, save)
+def prepare_login(documents, order_items, upgrades, bridge, save):
+    restored = restore_native_progress(documents, save, bridge.merge_into_save)
     if "islands" not in save.get("ios_native_snapshots", {}):
-        repair_islands(save)
+        bridge.repair_islands(save)
+    if "ios_island_baseline" not in save:
+        save["ios_island_baseline"] = deepcopy(save["sync_data"]["islands"])
     profile = save.get("user_game_id", "")
     if isinstance(profile, str) and PROFILE_ID.fullmatch(profile):
         state, _ = read_snapshot(documents / "playerState" / profile / "state.sav")
         if state is not None and isinstance(state.get("currentQueue"), dict):
-            castle_commands(upgrades, save, state["currentQueue"].get("commands", ()))
+            submit_island_commands(upgrades, bridge, save,
+                                   state["currentQueue"].get("commands", ()), replay=True)
     added = fill_monster_wants(save, order_items)
     logger.info("Save sync: %s sections; player level=%s; Monster Wants added=%s",
                 restored, save["sync_data"]["player_info"]["level"], added)

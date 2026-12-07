@@ -1131,13 +1131,13 @@ def raise_monster_levels(save):
     return changed
 
 
-def _cmd_entity_buy(save, cmd):
+def _cmd_entity_buy(save, cmd, *, kind=None):
 
     islands = save["sync_data"]["islands"]["islands"]
     island = next((i for i in islands if i.get("id") == cmd.get("island")), islands[-1])
     new_id = next_instance_id(save)
     item_id = cmd.get("item", 0)
-    is_monster = _entity_is_monster(item_id)
+    is_monster = _entity_is_monster(item_id) if kind is None else kind == "monsters"
     entity = {
         "databasae_id": item_id,
         "instance_id": new_id,
@@ -1171,7 +1171,7 @@ def _cmd_entity_buy(save, cmd):
             }
         )
         island.setdefault("monsters", []).append(entity)
-    else:
+    elif kind != "decorations":
         entity["craft"] = {
             "start": 0,
             "slots": 1,
@@ -1179,6 +1179,8 @@ def _cmd_entity_buy(save, cmd):
             "queue": [],
         }
         island.setdefault("structures", []).append(entity)
+    else:
+        island.setdefault("decorations", []).append(entity)
     return []
 
 
@@ -1263,13 +1265,14 @@ def handle_submit_command(save, batch_item):
     commands = (batch_item.get("data") or {}).get("commands") or []
     extra = []
     before = json.loads(json.dumps(save["sync_data"]))
-    for cmd in commands:
-        code = cmd.get("command")
-        handler = COMMAND_HANDLERS.get(code)
-        if handler:
-            extra.extend(handler(save, cmd) or [])
     if PROGRESS_COMMANDS is not None:
-        PROGRESS_COMMANDS(save, commands)
+        extra = PROGRESS_COMMANDS(save, commands)
+    else:
+        for cmd in commands:
+            code = cmd.get("command")
+            handler = COMMAND_HANDLERS.get(code)
+            if handler:
+                extra.extend(handler(save, cmd) or [])
     write_save(save)
     track_server_changes(save["device_id"], before, save["sync_data"])
     return [{"type": 101, "commands": {"commands": _housekeeping_ack(save) + extra}}]
