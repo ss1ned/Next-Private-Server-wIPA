@@ -1300,7 +1300,10 @@ def handle_auth_login(device_id, bbb_device_id):
     if toggles.get("all_items_available"):
         coupons = _always_available_coupons(coupons)
     save["login_index"] += 1
-    save["sync_data"]["player_info"]["last_login"] = int(time.time() * 1000)
+    player = save["sync_data"]["player_info"]
+    if PLATFORM == "ios":
+        player["static_data_version"] = DLC_VERSION
+    player["last_login"] = int(time.time() * 1000)
     write_save(save)
     set_session_device(save["device_id"])
     remember_client_state(save["device_id"], save["sync_data"])

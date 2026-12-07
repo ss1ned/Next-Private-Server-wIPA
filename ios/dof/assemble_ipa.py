@@ -13,6 +13,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from configure_game_ipa import OFFLINE_ORIGIN, PLIST_PATH, configure
+from download_dlc import BUNDLE_NAME, local_manifest, unity_hashes
 from offline.assemble_runtime import ROOT, copy_entry, stage_native, stage_python
 
 
@@ -70,6 +71,42 @@ def stage_dlc(ipa, directory, output):
     print(f"DLC: {staged} packages added; {len(missing) - staged} packages still absent.")
 
 
+def stage_catalog(ipa, directory, output):
+    resources = output / "nps-runtime" / "dlc-catalog"
+    fallback = output / "Data/Raw/DLC"
+    base_sizes, base_hashes, bundled = local_manifest(ipa)
+    version = (directory / "version").read_text(encoding="ascii").strip()
+    if not re.fullmatch(r"[0-9]{1,8}", version) or int(version) == 0:
+        raise ValueError("Invalid publisher DLC version.")
+    index = (directory / "Server").read_bytes()
+    hashes = unity_hashes(index)
+    manifest = (directory / "bundles.json").read_bytes()
+    sizes = json.loads(manifest)
+    if sizes.keys() != hashes.keys() or not sizes:
+        raise ValueError("DLC catalog names differ between Server and bundles.json.")
+
+    updated = 0
+    for name, spec in sizes.items():
+        if not BUNDLE_NAME.fullmatch(name):
+            raise ValueError(f"Invalid publisher DLC filename: {name}")
+        if (base_hashes.get(name) == hashes[name] and base_sizes.get(name) == spec
+            and (name in bundled or (fallback / name).is_file())):
+            continue
+        bundle = directory / name
+        with bundle.open("rb") as content:
+            if bundle.stat().st_size != spec["size"] or content.read(8) != b"UnityFS\0":
+                raise ValueError(f"DLC file does not match publisher catalog {version}: {name}")
+            content.seek(0)
+            copy_entry(resources / name, content)
+        updated += 1
+
+    resources.mkdir(parents=True, exist_ok=True)
+    (resources / "version").write_text(version, encoding="ascii")
+    (resources / "Server").write_bytes(index)
+    (resources / "bundles.json").write_bytes(manifest)
+    print(f"DLC {version}: all {len(sizes)} packages staged, including {updated} catalog updates.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
@@ -78,6 +115,7 @@ def main():
     parser.add_argument("--launcher", required=True, type=Path)
     parser.add_argument("--native", required=True, type=Path)
     parser.add_argument("--dlc-dir", type=Path, help="Directory of compatible iOS Unity bundles.")
+    parser.add_argument("--catalog", type=Path, help="Complete publisher DLC overlay and manifests.")
     args = parser.parse_args()
     try:
         with ZipFile(args.native) as native:
@@ -91,6 +129,8 @@ def main():
             auth_path = stage_dof(args.launcher, payload)
             if args.dlc_dir is not None:
                 stage_dlc(args.source, args.dlc_dir, payload)
+            if args.catalog is not None:
+                stage_catalog(args.source, args.catalog, payload)
             configure(args.source, args.output, OFFLINE_ORIGIN, "com.ss1ned.nps.dof",
                       payload, dof_auth_path=auth_path)
     except (KeyError, OSError, ValueError) as error:

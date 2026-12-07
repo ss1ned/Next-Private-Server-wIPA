@@ -68,14 +68,18 @@ def serve(listener, data_path, resource_path):
         dof_bridge.PORT = port
         dof_bridge.PLATFORM = "ios"
         dof_bridge.CLIENT_VERSION = BUILD
-        dof_bridge.DLC_VERSION = BUILD
+        asset_directory = resources.parent / "Data" / "Raw" / "DLC"
+        catalog = resources / "dlc-catalog"
+        if catalog.is_dir():
+            dof_bridge.DLC_VERSION = int((catalog / "version").read_text(encoding="ascii"))
+        else:
+            catalog = asset_directory
+            dof_bridge.DLC_VERSION = BUILD
         dof_bridge.DLC_ADDRESS = f"http://{host}:{port}/dlc/"
         dof_bridge.TRACE_TRAFFIC = False
         dof_bridge.set_active_device(LOCAL_DEVICE)
 
-        asset_directory = resources.parent / "Data" / "Raw" / "DLC"
-        manifest_file = asset_directory / "bundles.json"
-        manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+        manifest = json.loads((catalog / "bundles.json").read_text(encoding="utf-8"))
         documents = Path(data_path).parents[2] / "Documents"
         documents.mkdir(parents=True, exist_ok=True)
         with (documents / "NPS-DoF-Diagnostics.txt").open("w", encoding="utf-8", buffering=1) as log:
@@ -83,12 +87,12 @@ def serve(listener, data_path, resource_path):
             diagnostics.addHandler(handler)
             diagnostics.setLevel(logging.INFO)
             try:
-                run_bridge(bound, dof_bridge, asset_directory, manifest, auth_prefix)
+                run_bridge(bound, dof_bridge, asset_directory, catalog, manifest, auth_prefix)
             finally:
                 diagnostics.removeHandler(handler)
 
 
-def run_bridge(bound, bridge, asset_directory, manifest, auth_prefix):
+def run_bridge(bound, bridge, asset_directory, catalog, manifest, auth_prefix):
     class LocalHandler(bridge.DofHandler):
         def auth_endpoint(self):
             path = urlsplit(getattr(self, "path", "")).path.rstrip("/")
@@ -155,9 +159,11 @@ def run_bridge(bound, bridge, asset_directory, manifest, auth_prefix):
         def send_dlc(self, parts):
             relative = "/".join(parts[1:])
             name = relative.lstrip("/")
-            filename = "Local" if name == "Server" else name
-            permitted = filename in manifest or filename in {"bundles.json", "Local"}
-            asset = asset_directory / filename
+            permitted = name in manifest or name in {"bundles.json", "Local", "Server"}
+            asset = catalog / name if permitted else None
+            if permitted and not asset.is_file():
+                filename = "Local" if name == "Server" else name
+                asset = asset_directory / filename
             if not permitted or not asset.is_file():
                 diagnostics.info("DLC missing: %s", relative if DLC_PATH.fullmatch(relative) else "(invalid path)")
                 self.send_error(404, "Asset unavailable in this installation")
@@ -199,5 +205,6 @@ def run_bridge(bound, bridge, asset_directory, manifest, auth_prefix):
         server.socket.close()
         server.socket = bound
         server.server_name, server.server_port = bound.getsockname()
-        diagnostics.info("Dawn of Fire 4.3.0 (%s) test4; NPS %s:%s", BUILD, *bound.getsockname())
+        diagnostics.info("Dawn of Fire 4.3.0 (%s), DLC %s; NPS %s:%s",
+                         BUILD, bridge.DLC_VERSION, *bound.getsockname())
         server.serve_forever()
