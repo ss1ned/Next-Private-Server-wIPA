@@ -57,9 +57,7 @@ excludes query strings and auth data.
 
 A host-side test exercised actual NPS guest account creation and lookup,
 game authentication, serving bundled content, a tutorial completion command,
-and save persistence across separate runtime launches. Unity startup,
-on-device auto-login, and the availability of the full island experience
-require an iPhone test and the compatible DLC.
+and save persistence across separate runtime launches.
 
 The first iPhone test reached `GET game_config 200` and displayed
 "Unable to contact Auth Server." The bundled overlay maps failed browser
@@ -74,5 +72,6 @@ The third iPhone test registered a local guest, obtained a token on retry,
 and received the DLC version response. The next DLC request returned 404.
 The full 18563 build passed a host-side HTTP check for all 469 bundle
 addresses, including retrieval of the publisher's updated icons,
-guest auth and persistence when updating a test4 save. Island startup
-with the full catalog still requires a device test.
+guest auth and persistence when updating a test4 save. The user confirmed
+that Dawn of Fire 4.3.0 with DLC 18563 runs on their iPhone 16 Pro after
+installation through SideStore.
