@@ -1,0 +1,46 @@
+# Dawn of Fire 4.3.0 on iOS
+
+This build runs the NPS 15.2 Dawn of Fire HTTP bridge inside the Unity app on
+iOS ARM64. It routes the game and authentication traffic through
+`Data/Raw/server.txt` to the embedded loopback listener. Saves live under
+`Library/Application Support/NPS/DoF` in the installed app's container. The
+bridge advertises an automatically created anonymous account. A new profile
+starts with the original NPS DoF defaults, including 1,999,999,999 coins and
+diamonds. It retains the upstream starter level and tutorial state.
+
+## Local assembly
+
+Use Dawn of Fire 4.3.0 with an already unencrypted iOS executable, the NPS
+15.2 launcher APK for its DoF server data, the BeeWare Python 3.13 b18 iOS
+support archive, and the standalone NPSRuntime with the three-argument server
+ABI. The original NPS offline test uses that runtime. The MSM AutoLogin
+runtime uses an incompatible ABI.
+
+```text
+python ios/dof/assemble_ipa.py DawnOfFire.ipa MSM-DoF-NPS-4.3.0-test1.ipa --python Python-3.13-iOS-support.b18.tar.gz --native NPSRuntime.zip --launcher NPS-Launcher-v15.2-android.apk
+```
+
+Install through SideStore under the same app identity for future updates.
+Before running this test, close the separate MSM NPS Offline app through the
+iOS app switcher. Both use port 18083 on loopback.
+
+## Content coverage
+
+The supplied 4.3.0 IPA has build `4.3.0.18537.44`. Its `bundles.json`
+declares 469 entries and 25 are present in `Data/Raw/DLC`. The original
+Android bridge points to DLC version 18437. At the time of testing, the
+publisher's iOS manifest at that version differed from the IPA's manifest
+for eight missing bundles, including `icons.unity3d`. A shared filename or
+size does not establish binary compatibility across DLC releases.
+
+The test serves the original iOS manifest and packages present in the IPA.
+A missing package returns an HTTP 404 and its name appears in
+`NPS-DoF-Diagnostics.txt`. The journal in the app's Files directory records
+the request routes, status codes, and game response types. It excludes
+request bodies, passwords, and tokens.
+
+A host-side test exercised actual NPS guest account creation and lookup,
+game authentication, serving bundled content, a tutorial completion command,
+and save persistence across separate runtime launches. Unity startup,
+on-device auto-login, and the availability of the full island experience
+require an iPhone test and the compatible DLC.

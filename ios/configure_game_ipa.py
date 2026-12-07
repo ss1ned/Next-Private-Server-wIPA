@@ -13,6 +13,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 MSM_BUNDLE_ID = "com.bigbluebubble.My-Singing-Monsters"
+DOF_BUNDLE_ID = "com.bigbluebubble.msm2"
 AUTH_KEYS = ("BBB_AUTH_SERVER", "BBB_AUTH2_SERVER")
 PLIST_PATH = re.compile(r"Payload/[^/]+\.app/Info\.plist")
 OFFLINE_ORIGIN = "http://127.0.0.1:18083/"
@@ -102,12 +103,12 @@ def link_offline_framework(binary):
     struct.pack_into("<II", binary, 16, count + 1, size + load_size)
 
 
-def configure(source, output, endpoint, bundle_id, runtime=None):
+def configure(source, output, endpoint, bundle_id, runtime=None, *, dawn_of_fire=False):
     if source.resolve() == output.resolve() or output.exists():
         raise ValueError("Choose a new output path.")
     if not re.fullmatch(r"[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+", bundle_id):
         raise ValueError("Enter a valid test bundle identifier.")
-    if bundle_id.lower() == MSM_BUNDLE_ID.lower():
+    if bundle_id.lower() in (MSM_BUNDLE_ID.lower(), DOF_BUNDLE_ID):
         raise ValueError("Use a separate bundle identifier for the local test.")
 
     with ZipFile(source) as original:
@@ -122,7 +123,12 @@ def configure(source, output, endpoint, bundle_id, runtime=None):
             raise ValueError("Expected exactly one iOS application in Payload.")
         plist_name = candidates[0]
         info = plistlib.loads(original.read(plist_name))
-        if info.get("CFBundleIdentifier") != MSM_BUNDLE_ID or not all(
+        if dawn_of_fire:
+            if info.get("CFBundleIdentifier") != DOF_BUNDLE_ID or info.get(
+                "CFBundleShortVersionString"
+            ) != "4.3.0":
+                raise ValueError("Expected Dawn of Fire 4.3.0.")
+        elif info.get("CFBundleIdentifier") != MSM_BUNDLE_ID or not all(
             isinstance(info.get(key), str) and info[key] for key in AUTH_KEYS
         ):
             raise ValueError("This IPA lacks the expected MSM server configuration.")
@@ -132,10 +138,22 @@ def configure(source, output, endpoint, bundle_id, runtime=None):
         app = PurePosixPath(plist_name).parent
         executable_path = f"{app}/{executable}"
         verify_executable(original, executable_path)
-        for key in AUTH_KEYS:
-            info[key] = endpoint
+        replacements = {}
+        display_name = "DoF NPS" if dawn_of_fire else "MSM NPS"
+        if dawn_of_fire:
+            server_config = f"{app}/Data/Raw/server.txt"
+            config = original.read(server_config).decode("utf-8")
+            if [line.partition("=")[0] for line in config.splitlines()] != ["SERVER", "AUTH"]:
+                raise ValueError("Unexpected Dawn of Fire server configuration.")
+            replacements[server_config] = f"SERVER={endpoint}\nAUTH={endpoint}\n".encode("utf-8")
+            if runtime is not None:
+                info["UIFileSharingEnabled"] = True
+                info["LSSupportsOpeningDocumentsInPlace"] = True
+        else:
+            for key in AUTH_KEYS:
+                info[key] = endpoint
         info["CFBundleIdentifier"] = bundle_id
-        info["CFBundleDisplayName"] = "MSM NPS"
+        info["CFBundleDisplayName"] = display_name
         info["NSLocalNetworkUsageDescription"] = (
             "Connect to your Next Private Server on the local network."
         )
@@ -144,9 +162,10 @@ def configure(source, output, endpoint, bundle_id, runtime=None):
                 raise ValueError("Build the offline runtime payload first.")
             if not (runtime / "nps-runtime/server.py").is_file():
                 raise ValueError("The offline server is missing from the payload.")
-            info["CFBundleDisplayName"] = "MSM NPS Offline"
+            info["CFBundleDisplayName"] = f"{display_name} Offline"
             binary = bytearray(original.read(executable_path))
             link_offline_framework(binary)
+            replacements[executable_path] = binary
             additions = {
                 f"{app}/{file.relative_to(runtime).as_posix()}": file
                 for file in runtime.rglob("*")
@@ -155,15 +174,15 @@ def configure(source, output, endpoint, bundle_id, runtime=None):
             if additions.keys() & set(names):
                 raise ValueError("Offline runtime file conflicts with the input IPA.")
 
+        replacements[plist_name] = plistlib.dumps(info, fmt=plistlib.FMT_BINARY)
+
         with TemporaryDirectory(dir=output.parent, ignore_cleanup_errors=True) as staging:
             partial = Path(staging) / output.name
             with ZipFile(partial, "w") as patched:
                 patched.comment = original.comment
                 for item in original.infolist():
-                    if item.filename == plist_name:
-                        patched.writestr(copy(item), plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
-                    elif runtime is not None and item.filename == executable_path:
-                        patched.writestr(copy(item), binary)
+                    if item.filename in replacements:
+                        patched.writestr(copy(item), replacements[item.filename])
                     else:
                         with original.open(item) as reader, patched.open(copy(item), "w") as writer:
                             shutil.copyfileobj(reader, writer, length=1024 * 1024)
@@ -177,7 +196,7 @@ def configure(source, output, endpoint, bundle_id, runtime=None):
                         with file.open("rb") as reader, patched.open(entry, "w") as writer:
                             shutil.copyfileobj(reader, writer, length=1024 * 1024)
             partial.rename(output)
-    print(f"MSM {info['CFBundleShortVersionString']} configured for {endpoint}")
+    print(f"{display_name} {info['CFBundleShortVersionString']} configured for {endpoint}")
     print(f"{output} requires signing before installation.")
 
 

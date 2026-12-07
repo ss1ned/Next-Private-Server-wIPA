@@ -21,6 +21,11 @@ logger.addHandler(_dof_stdout)
 logger.propagate = False
 
 PORT = 8090
+PLATFORM = "android"
+CLIENT_VERSION = 18343
+DLC_VERSION = 18437
+DLC_ADDRESS = "https://dlc2.bbbgame.net/monster_babies/dlc/00018437-93908becfd29/android/"
+TRACE_TRAFFIC = True
 
 CURRENCY_COINS = 4
 CURRENCY_DIAMONDS = 5
@@ -537,7 +542,7 @@ def _fresh_save(device_id, bbb_device_id):
         "login_index": 0,
         "instance_counter": counter,
         "sync_data": {
-            "versionCode": 18343,
+            "versionCode": CLIENT_VERSION,
             "islands": {
                 "islands": [
                     {
@@ -590,8 +595,8 @@ def _fresh_save(device_id, bbb_device_id):
                 "admin_mail_id": "",
                 "last_login": now_ms,
                 "last_save": 0,
-                "static_data_version": 18437,
-                "client_version": 18343,
+                "static_data_version": DLC_VERSION,
+                "client_version": CLIENT_VERSION,
                 "client_hash": "",
                 "airshipShippingTickets": 0,
                 "airshipAssistTickets": 0,
@@ -601,7 +606,7 @@ def _fresh_save(device_id, bbb_device_id):
                 "user_game_id": user_game_id,
                 "session_device": {
                     "bbb_device_id": bbb_device_id,
-                    "platform": "android",
+                    "platform": PLATFORM,
                     "device_identifiers": {"advertising_id": ""},
                 },
                 "current_response": "[]",
@@ -1274,9 +1279,9 @@ def handle_check_dlc():
     return [
         {
             "type": 1002,
-            "address": "https://dlc2.bbbgame.net/monster_babies/dlc/00018437-93908becfd29/android/",
-            "version": 18437,
-            "minVersion": 18343,
+            "address": DLC_ADDRESS,
+            "version": DLC_VERSION,
+            "minVersion": CLIENT_VERSION,
         },
         {"type": 104, "clock": int(time.time() * 1000)},
     ]
@@ -1415,19 +1420,20 @@ class DofHandler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             logger.debug("Client disconnected before the JSON response was sent")
-        logger.info("RESP %s %s", log_note, json.dumps(body_obj)[:300])
-        try:
-            record = {
-                "time": time.strftime("%Y-%m-%d %H:%M:%S"),
-                "method": self.command,
-                "path": self.path,
-                "note": log_note,
-                "response": body_obj,
-            }
-            with _traffic_log().open("a", encoding="utf-8") as f:
-                f.write(json.dumps(record) + "\n")
-        except Exception:
-            pass
+        if TRACE_TRAFFIC:
+            logger.info("RESP %s %s", log_note, json.dumps(body_obj)[:300])
+            try:
+                record = {
+                    "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "method": self.command,
+                    "path": self.path,
+                    "note": log_note,
+                    "response": body_obj,
+                }
+                with _traffic_log().open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(record) + "\n")
+            except Exception:
+                pass
 
     def _bearer(self):
         return self.headers.get("Bearer", "")
@@ -1459,44 +1465,49 @@ class DofHandler(BaseHTTPRequestHandler):
             logger.info("STATE push %d bytes: %s", len(body_text), outcome)
             self._send_plain("ok")
             return
-        logger.info("REQ %s %s body=%s", self.command, self.path, body_text[:800])
-        try:
-            with _traffic_log().open("a", encoding="utf-8") as _f:
-                _f.write(
-                    json.dumps(
-                        {
-                            "time": time.strftime("%Y-%m-%d %H:%M:%S"),
-                            "REQUEST": self.command,
-                            "path": self.path,
-                            "headers": {k: v for k, v in self.headers.items()},
-                            "body": body_text[:2000],
-                        }
+        if TRACE_TRAFFIC:
+            logger.info("REQ %s %s body=%s", self.command, self.path, body_text[:800])
+            try:
+                with _traffic_log().open("a", encoding="utf-8") as _f:
+                    _f.write(
+                        json.dumps(
+                            {
+                                "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                "REQUEST": self.command,
+                                "path": self.path,
+                                "headers": {k: v for k, v in self.headers.items()},
+                                "body": body_text[:2000],
+                            }
+                        )
+                        + "\n"
                     )
-                    + "\n"
-                )
-        except Exception:
-            pass
+            except Exception:
+                pass
 
         if segment == "game_config":
+            login_types = [
+                {
+                    "type": "anon",
+                    "auto_create": True,
+                    "can_bind_to": False,
+                    "can_create": True,
+                }
+            ]
+            if PLATFORM == "android":
+                login_types.append(
+                    {
+                        "type": "gp",
+                        "auto_create": False,
+                        "can_bind_to": True,
+                        "can_create": True,
+                    }
+                )
             self._send(
                 {
                     "ok": True,
                     "config": {
-                        "login_types": [
-                            {
-                                "type": "anon",
-                                "auto_create": True,
-                                "can_bind_to": False,
-                                "can_create": True,
-                            },
-                            {
-                                "type": "gp",
-                                "auto_create": False,
-                                "can_bind_to": True,
-                                "can_create": True,
-                            },
-                        ],
-                        "type": "android",
+                        "login_types": login_types,
+                        "type": PLATFORM,
                         "age_gate_consent_required": False,
                         "gdpr_consent_required": False,
                     },
