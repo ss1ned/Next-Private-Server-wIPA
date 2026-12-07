@@ -108,7 +108,7 @@ def stage_catalog(ipa, directory, output):
     print(f"DLC {version}: all {len(sizes)} packages staged, including {updated} catalog updates.")
 
 
-def stage_order_items(source, output):
+def stage_progress_rules(source, output):
     import UnityPy
 
     with ZipFile(source) as ipa:
@@ -123,20 +123,24 @@ def stage_order_items(source, output):
         for entry in assets.objects if entry.type.name == "MonoScript"
     }
     items = []
+    upgrades = {}
     for entry in assets.objects:
         if entry.type.name != "MonoBehaviour":
             continue
         item = entry.parse_as_dict()
         script = item.get("m_Script", {}).get("m_PathID")
+        castle_upgrade = re.fullmatch(r"Recipe_Castle_upgrade([0-9]+)", item.get("m_Name", ""))
+        if classes.get(script) == "RecipeStatic" and castle_upgrade:
+            upgrades[item["databaseId"]] = int(castle_upgrade[1])
         if (classes.get(script) == "EntityStatic" and item.get("inventoryVisible")
             and item.get("includeInOrders") and not item.get("isLocked")):
             items.append({"id": item["databaseId"], "level": item["level"]})
-    if not items:
-        raise ValueError("No eligible Monster Wants items in the static data.")
+    if not items or not upgrades:
+        raise ValueError("DLC static data lacks Monster Wants items or castle upgrade recipes.")
     items.sort(key=lambda item: item["id"])
-    (output / "nps-runtime/defaults/order-items.json").write_text(
-        json.dumps(items), encoding="utf-8"
-    )
+    defaults = output / "nps-runtime/defaults"
+    (defaults / "order-items.json").write_text(json.dumps(items), encoding="utf-8")
+    (defaults / "castle-upgrades.json").write_text(json.dumps(upgrades), encoding="utf-8")
 
 
 def main():
@@ -163,7 +167,7 @@ def main():
                 stage_dlc(args.source, args.dlc_dir, payload)
             if args.catalog is not None:
                 stage_catalog(args.source, args.catalog, payload)
-            stage_order_items(args.source, payload)
+            stage_progress_rules(args.source, payload)
             configure(args.source, args.output, OFFLINE_ORIGIN, "com.ss1ned.nps.dof",
                       payload, dof_auth_path=auth_path)
     except (ImportError, KeyError, OSError, ValueError) as error:

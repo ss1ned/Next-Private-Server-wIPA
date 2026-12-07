@@ -13,7 +13,7 @@ import sys
 from http.server import ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from progress import prepare_login
+from progress import LiveIslandCheckpoint, castle_commands, prepare_login
 
 
 BUILD = 18537
@@ -84,20 +84,26 @@ def serve(listener, data_path, resource_path):
 
         manifest = json.loads((catalog / "bundles.json").read_text(encoding="utf-8"))
         documents = Path(data_path).parents[2] / "Documents"
-        order_items = json.loads((resources / "defaults" / "order-items.json").read_text(encoding="utf-8"))
-        dof_bridge.PREPARE_LOGIN = partial(prepare_login, documents, order_items, dof_bridge.repair_islands)
+        defaults = resources / "defaults"
+        order_items = json.loads((defaults / "order-items.json").read_text(encoding="utf-8"))
+        upgrades = json.loads((defaults / "castle-upgrades.json").read_text(encoding="utf-8"))
+        dof_bridge.PREPARE_LOGIN = partial(
+            prepare_login, documents, order_items, upgrades, dof_bridge.repair_islands
+        )
+        dof_bridge.PROGRESS_COMMANDS = partial(castle_commands, upgrades)
+        checkpoint = LiveIslandCheckpoint(documents, dof_bridge, LOCAL_DEVICE)
         documents.mkdir(parents=True, exist_ok=True)
         with (documents / "NPS-DoF-Diagnostics.txt").open("w", encoding="utf-8", buffering=1) as log:
             handler = logging.StreamHandler(log)
             diagnostics.addHandler(handler)
             diagnostics.setLevel(logging.INFO)
             try:
-                run_bridge(bound, dof_bridge, asset_directory, catalog, manifest, auth_prefix)
+                run_bridge(bound, dof_bridge, asset_directory, catalog, manifest, auth_prefix, checkpoint)
             finally:
                 diagnostics.removeHandler(handler)
 
 
-def run_bridge(bound, bridge, asset_directory, catalog, manifest, auth_prefix):
+def run_bridge(bound, bridge, asset_directory, catalog, manifest, auth_prefix, checkpoint):
     class LocalHandler(bridge.DofHandler):
         def auth_endpoint(self):
             path = urlsplit(getattr(self, "path", "")).path.rstrip("/")
@@ -206,10 +212,14 @@ def run_bridge(bound, bridge, asset_directory, catalog, manifest, auth_prefix):
             route = parts[-1] if parts[-1] in GAME_ROUTES else "dlc" if parts[0] == "dlc" else "other"
             diagnostics.info("%s %s %s", self.command, route, code)
 
-    with ThreadingHTTPServer(bound.getsockname(), LocalHandler, bind_and_activate=False) as server:
+    class LocalServer(ThreadingHTTPServer):
+        def service_actions(self):
+            checkpoint.flush()
+
+    with LocalServer(bound.getsockname(), LocalHandler, bind_and_activate=False) as server:
         server.socket.close()
         server.socket = bound
         server.server_name, server.server_port = bound.getsockname()
-        diagnostics.info("Dawn of Fire 4.3.0 (%s), DLC %s, save sync; NPS %s:%s",
+        diagnostics.info("Dawn of Fire 4.3.0 (%s), DLC %s, island checkpoints; NPS %s:%s",
                          BUILD, bridge.DLC_VERSION, *bound.getsockname())
-        server.serve_forever()
+        server.serve_forever(poll_interval=0.25)

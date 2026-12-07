@@ -21,7 +21,7 @@ ABI. The original NPS offline test uses that runtime. The MSM AutoLogin
 runtime uses an incompatible ABI.
 
 ```text
-python ios/dof/assemble_ipa.py DawnOfFire.ipa MSM-DoF-NPS-4.3.0-SaveSync.ipa --python Python-3.13-iOS-support.b18.tar.gz --native NPSRuntime.zip --launcher NPS-Launcher-v15.2-android.apk --dlc-dir matching-dlc --catalog publisher-dlc
+python ios/dof/assemble_ipa.py DawnOfFire.ipa MSM-DoF-NPS-4.3.0-SaveSync2.ipa --python Python-3.13-iOS-support.b18.tar.gz --native NPSRuntime.zip --launcher NPS-Launcher-v15.2-android.apk --dlc-dir matching-dlc --catalog publisher-dlc
 ```
 
 Install through SideStore under the same app identity for future updates.
@@ -93,3 +93,16 @@ The host test used a copy of actual LiveContainer saves and verified
 restored player level and XP, castle and fed-monster state, spinner data,
 Monster Wants and a second login across separate runtime launches.
 A LiveContainer update should use the existing guest data container.
+
+During play, NPS checks new island checkpoints and commits higher monster
+levels, experience and structure levels to the local profile. Login
+preserves these recorded levels even if Unity's next snapshot is older.
+The same island, entity type, instance and game database ID identify a
+matching entity.
+
+Castle upgrade recipes are taken from the game's DLC data. NPS records a
+castle upgrade when the client collects it, including upgrades in the
+native pending queue. Repeating the queue or repeating the HTTP command
+does not apply the same upgrade twice. The regression check used old and
+new iPhone snapshots of the same profile and replayed the observed
+craft, speed-up and collection sequence.

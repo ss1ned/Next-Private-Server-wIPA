@@ -27,6 +27,7 @@ DLC_VERSION = 18437
 DLC_ADDRESS = "https://dlc2.bbbgame.net/monster_babies/dlc/00018437-93908becfd29/android/"
 TRACE_TRAFFIC = True
 PREPARE_LOGIN = None
+PROGRESS_COMMANDS = None
 
 CURRENCY_COINS = 4
 CURRENCY_DIAMONDS = 5
@@ -1267,6 +1268,8 @@ def handle_submit_command(save, batch_item):
         handler = COMMAND_HANDLERS.get(code)
         if handler:
             extra.extend(handler(save, cmd) or [])
+    if PROGRESS_COMMANDS is not None:
+        PROGRESS_COMMANDS(save, commands)
     write_save(save)
     track_server_changes(save["device_id"], before, save["sync_data"])
     return [{"type": 101, "commands": {"commands": _housekeeping_ack(save) + extra}}]
