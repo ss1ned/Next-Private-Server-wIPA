@@ -5,6 +5,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import sys
@@ -16,10 +17,24 @@ BUILD = 18537
 LOCAL_DEVICE = "nps-ios-local"
 AUTH_ROUTES = frozenset({"anon_account", "existing_accounts", "game_config", "token"})
 GAME_ROUTES = frozenset({"msm2auth", "msm2rh", "nps_state", "nps_server_address"})
-WEBVIEW_ORIGINS = frozenset({"null", "file://"})
+SERIALIZED_ORIGIN = re.compile(
+    r"(?P<scheme>[a-z][a-z0-9+.-]{0,31})://"
+    r"(?:[a-z0-9._-]{1,160}|\[[a-f0-9:]{2,39}\])?(?::[0-9]{1,5})?",
+    re.ASCII | re.IGNORECASE,
+)
 AUTH_METHODS = frozenset({"GET", "POST"})
 AUTH_HEADERS = frozenset({"authorization", "content-type"})
 diagnostics = logging.getLogger("nps.dof.ios")
+
+
+def is_auth_overlay_origin(origin):
+    if origin in ("null", "file://"):
+        return True
+    if origin is None:
+        return False
+    match = SERIALIZED_ORIGIN.fullmatch(origin)
+    # CWebViewPlugin registers the overlay scheme with WKWebView on iOS.
+    return match is not None and match["scheme"].lower() == "overlay"
 
 
 def seed_data(resources, state):
@@ -92,7 +107,8 @@ def run_bridge(bound, bridge, asset_directory, manifest, auth_prefix):
                 if not self.auth_endpoint():
                     self.send_error(404)
                     return
-                if self.headers.get("Origin") not in (None, *WEBVIEW_ORIGINS):
+                origin = self.headers.get("Origin")
+                if origin is not None and not is_auth_overlay_origin(origin):
                     self.send_error(403)
                     return
             elif parts[-1] not in GAME_ROUTES:
@@ -104,8 +120,8 @@ def run_bridge(bound, bridge, asset_directory, manifest, auth_prefix):
         def end_headers(self):
             if self.auth_endpoint():
                 self.send_header("Vary", "Origin")
-                origin = self.headers.get("Origin")
-                if origin in WEBVIEW_ORIGINS:
+                origin = getattr(self, "headers", {}).get("Origin")
+                if is_auth_overlay_origin(origin):
                     self.send_header("Access-Control-Allow-Origin", origin)
             super().end_headers()
 
@@ -119,7 +135,7 @@ def run_bridge(bound, bridge, asset_directory, manifest, auth_prefix):
             if not self.auth_endpoint():
                 self.send_error(404)
                 return
-            if origin not in WEBVIEW_ORIGINS or method not in AUTH_METHODS or headers - AUTH_HEADERS:
+            if not is_auth_overlay_origin(origin) or method not in AUTH_METHODS or headers - AUTH_HEADERS:
                 self.send_error(403)
                 return
             self.send_response(204)
@@ -165,9 +181,14 @@ def run_bridge(bound, bridge, asset_directory, manifest, auth_prefix):
             parts = urlsplit(getattr(self, "path", "")).path.strip("/").split("/")
             route = self.auth_endpoint()
             if route is not None:
-                origin = self.headers.get("Origin")
-                origin_kind = "webview" if origin in WEBVIEW_ORIGINS else "other" if origin else "none"
-                diagnostics.info("%s %s %s origin=%s", self.command, route, code, origin_kind)
+                origin = getattr(self, "headers", {}).get("Origin")
+                if origin is None:
+                    origin_label = "none"
+                elif origin == "null" or SERIALIZED_ORIGIN.fullmatch(origin):
+                    origin_label = origin
+                else:
+                    origin_label = "invalid"
+                diagnostics.info("%s %s %s origin=%s", self.command, route, code, origin_label)
                 return
             route = parts[-1] if parts[-1] in GAME_ROUTES else "dlc" if parts[0] == "dlc" else "other"
             diagnostics.info("%s %s %s", self.command, route, code)
@@ -176,5 +197,5 @@ def run_bridge(bound, bridge, asset_directory, manifest, auth_prefix):
         server.socket.close()
         server.socket = bound
         server.server_name, server.server_port = bound.getsockname()
-        diagnostics.info("Dawn of Fire 4.3.0 (%s); NPS %s:%s", BUILD, *bound.getsockname())
+        diagnostics.info("Dawn of Fire 4.3.0 (%s) test3; NPS %s:%s", BUILD, *bound.getsockname())
         server.serve_forever()
