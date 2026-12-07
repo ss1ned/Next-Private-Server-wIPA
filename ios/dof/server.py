@@ -24,6 +24,7 @@ SERIALIZED_ORIGIN = re.compile(
 )
 AUTH_METHODS = frozenset({"GET", "POST"})
 AUTH_HEADERS = frozenset({"authorization", "content-type"})
+DLC_PATH = re.compile(r"[/a-zA-Z0-9_.-]{1,160}")
 diagnostics = logging.getLogger("nps.dof.ios")
 
 
@@ -152,15 +153,16 @@ def run_bridge(bound, bridge, asset_directory, manifest, auth_prefix):
             super()._send(body_obj, log_note)
 
         def send_dlc(self, parts):
-            name = parts[-1]
-            permitted = len(parts) == 2 and name not in {".", ".."} and "\\" not in name and (
-                name in manifest or name in {"bundles.json", "Local"}
-            )
-            asset = asset_directory / name
+            relative = "/".join(parts[1:])
+            name = relative.lstrip("/")
+            filename = "Local" if name == "Server" else name
+            permitted = filename in manifest or filename in {"bundles.json", "Local"}
+            asset = asset_directory / filename
             if not permitted or not asset.is_file():
-                diagnostics.info("DLC missing: %s", name if permitted else "(unlisted)")
+                diagnostics.info("DLC missing: %s", relative if DLC_PATH.fullmatch(relative) else "(invalid path)")
                 self.send_error(404, "Asset unavailable in this installation")
                 return
+            diagnostics.info("DLC served: %s", name)
             with asset.open("rb") as content:
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json" if name == "bundles.json"
@@ -197,5 +199,5 @@ def run_bridge(bound, bridge, asset_directory, manifest, auth_prefix):
         server.socket.close()
         server.socket = bound
         server.server_name, server.server_port = bound.getsockname()
-        diagnostics.info("Dawn of Fire 4.3.0 (%s) test3; NPS %s:%s", BUILD, *bound.getsockname())
+        diagnostics.info("Dawn of Fire 4.3.0 (%s) test4; NPS %s:%s", BUILD, *bound.getsockname())
         server.serve_forever()

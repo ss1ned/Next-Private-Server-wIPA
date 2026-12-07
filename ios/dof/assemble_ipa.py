@@ -2,7 +2,9 @@
 
 import argparse
 from hashlib import sha256
+import json
 from pathlib import Path
+import re
 import secrets
 import shutil
 import sys
@@ -10,7 +12,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from configure_game_ipa import OFFLINE_ORIGIN, configure
+from configure_game_ipa import OFFLINE_ORIGIN, PLIST_PATH, configure
 from offline.assemble_runtime import ROOT, copy_entry, stage_native, stage_python
 
 
@@ -40,6 +42,34 @@ def stage_dof(launcher, output):
     return auth_path
 
 
+def stage_dlc(ipa, directory, output):
+    with ZipFile(ipa) as source:
+        apps = [name for name in source.namelist() if PLIST_PATH.fullmatch(name)]
+        if len(apps) != 1:
+            raise ValueError("Expected exactly one iOS application in Payload.")
+        dlc_path = "Data/Raw/DLC"
+        root = apps[0].rsplit("/", 1)[0] + "/" + dlc_path + "/"
+        manifest = json.loads(source.read(root + "bundles.json"))
+        local = {name.removeprefix(root) for name in source.namelist() if name.startswith(root)}
+
+    files = sorted(directory.iterdir())
+    missing = set(manifest) - local
+    staged = 0
+    for bundle in files:
+        if bundle.name not in missing:
+            continue
+        if not bundle.is_file() or not re.fullmatch(r"[a-zA-Z0-9_.-]+\.unity3d", bundle.name):
+            raise ValueError(f"Invalid DLC filename: {bundle.name}")
+        with bundle.open("rb") as content:
+            if (bundle.stat().st_size != manifest[bundle.name]["size"]
+                or content.read(8) != b"UnityFS\0"):
+                raise ValueError(f"DLC does not match the IPA manifest: {bundle.name}")
+            content.seek(0)
+            copy_entry(output / dlc_path / bundle.name, content)
+        staged += 1
+    print(f"DLC: {staged} packages added; {len(missing) - staged} packages still absent.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
@@ -47,6 +77,7 @@ def main():
     parser.add_argument("--python", required=True, type=Path)
     parser.add_argument("--launcher", required=True, type=Path)
     parser.add_argument("--native", required=True, type=Path)
+    parser.add_argument("--dlc-dir", type=Path, help="Directory of compatible iOS Unity bundles.")
     args = parser.parse_args()
     try:
         with ZipFile(args.native) as native:
@@ -58,6 +89,8 @@ def main():
             stage_python(args.python, payload)
             stage_native(args.native, payload)
             auth_path = stage_dof(args.launcher, payload)
+            if args.dlc_dir is not None:
+                stage_dlc(args.source, args.dlc_dir, payload)
             configure(args.source, args.output, OFFLINE_ORIGIN, "com.ss1ned.nps.dof",
                       payload, dof_auth_path=auth_path)
     except (KeyError, OSError, ValueError) as error:
