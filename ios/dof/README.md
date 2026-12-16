@@ -36,7 +36,8 @@ and updates `static_data.unity3d` and `master.unity3d`. Use the catalog's
 `Server`, `bundles.json`, the four bundles and a `version` file containing
 `18594` in the publisher-dlc directory. The bridge reads the client build
 from metadata packaged from Info.plist. Host tests exercised all 469 URLs
-and migrated a copy of an existing LiveContainer profile.
+and migrated a copy of an existing LiveContainer profile. The update from
+4.3.0 to 4.3.2 was also confirmed on iPhone 16 Pro with the existing save.
 
 ### Earlier 4.3.0 build
 

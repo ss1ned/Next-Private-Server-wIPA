@@ -1,6 +1,6 @@
 # My Singing Monsters on iOS
 
-The iOS build targets the main My Singing Monsters game, version 5.8.0, on ARM64 iPhones. Host tests covered a clean profile and an upgrade from the 5.7.6 offline build. The earlier 5.7.6 build was also tested on iPhone 16 Pro.
+The iOS build targets My Singing Monsters 5.8.0 on ARM64 iPhones. Testing covered a fresh profile and an update from 5.7.6. The updated game launched on iPhone 16 Pro with its previous save.
 
 ## Offline IPA
 

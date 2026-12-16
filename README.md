@@ -1,21 +1,37 @@
-# Next Private Server with MSM on iOS
+# Next Private Server for iOS
 
-![Static Badge](https://img.shields.io/badge/chat-discord-blue?logo=Discord&label=news&link=https%3A%2F%2Fdiscord.gg%2Fe5BkVyChjQ) ![Static Badge](https://img.shields.io/badge/chat-telegram-blue?logo=Telegram&label=news&link=https%3A%2F%2Ft.me%2FNPSAnnoucements) ![Static Badge](https://img.shields.io/badge/site-nextps.lol-blue?logo=googlechrome&label=site&link=https%3A%2F%2Fnextps.lol)
+Run **My Singing Monsters** or **Dawn of Fire** with NPS 16 on an ARM64 iPhone. Each app starts its own local server and keeps its save on the device. You can leave Wi-Fi and cellular data on. Playing requires no computer or jailbreak.
 
-NPS runs the server logic for My Singing Monsters. This fork adds an offline iOS build for the main My Singing Monsters game, version 5.7.6.
+## Downloads
 
-## iOS
+Choose your game in [NPS 16 for iOS · Releases](https://github.com/ss1ned/Next-Private-Server-wIPA/releases/tag/v16.0-ios.1). The release also includes SHA-256 checksums.
 
-The ARM64 build runs NPS inside the game on the iPhone. It uses automatic sign-in to a local profile and starts with the NPS maxed save at level 100. The save is stored on the device. The offline build and automatic sign-in were tested on an iPhone 16 Pro running iOS 27.3.
+| Game | Version | Local profile |
+| --- | --- | --- |
+| My Singing Monsters | 5.8.0 | Automatic sign-in. New profiles start at level 100 with the NPS resource balances. |
+| My Singing Monsters: Dawn of Fire | 4.3.2 | Local guest profile, Monster Wants and saved island progress. Includes all 469 DLC bundles from catalog 18594. |
 
-Get the [iOS runtime release](https://github.com/ss1ned/Next-Private-Server-wIPA/releases/tag/v15.2-ios.1) and follow the [local IPA build and SideStore installation guide](ios/README.md#offline-ipa). Local assembly uses a compatible copy of MSM 5.7.6 that you have permission to modify.
+Both versions were tested on an iPhone 16 Pro. The update from NPS 15.2 retained existing saves in both games.
+
+## Install or update
+
+1. Download the IPA for your game from the release assets.
+2. Install it with SideStore or import it into LiveContainer. When updating, keep the same signing identity and app data container. In LiveContainer, update the existing guest with its current data container.
+3. Close the other NPS game before launching. Both servers listen on `127.0.0.1:18083`.
+
+Each game has a separate local profile. Progress stays in the app's data container. Deleting that container also deletes its save.
+
+## Build from source
+
+- [My Singing Monsters build and installation guide](ios/README.md#offline-ipa)
+- [Dawn of Fire build, DLC and save synchronization](ios/dof/README.md)
 
 ## Android and PC
 
-The [upstream NPS releases](https://github.com/Next-Private-Server/Next-Private-Server/releases) provide installers for Android, Windows and Linux. Community mods are available from the [NPS Marketplace](https://nextps.lol/marketplace.html).
+The [upstream releases](https://github.com/Next-Private-Server/Next-Private-Server/releases) provide the original NPS launchers. Community mods are available from the [NPS Marketplace](https://nextps.lol/marketplace.html).
 
 ## License and credit
 
 Based on Next Private Server (NPS) by Nextstars and the NPS developers — [https://nextps.lol/](https://nextps.lol/)
 
-See the [NPS license](LICENSE.md). My Singing Monsters belongs to Big Blue Bubble. This is an independent fan project.
+The [NPS license](LICENSE.md) permits non-commercial use of NPS. My Singing Monsters and Dawn of Fire belong to Big Blue Bubble. This independent fan project is unaffiliated with Big Blue Bubble.
