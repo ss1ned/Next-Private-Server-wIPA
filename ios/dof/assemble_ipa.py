@@ -1,9 +1,10 @@
-"""Assemble a local Dawn of Fire 4.3.0 NPS IPA from an unencrypted input."""
+"""Assemble a local Dawn of Fire 4.3.x NPS IPA from an unencrypted input."""
 
 import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
+import plistlib
 import re
 import secrets
 import shutil
@@ -112,6 +113,15 @@ def stage_progress_rules(source, output):
     import UnityPy
 
     with ZipFile(source) as ipa:
+        plist = next(name for name in ipa.namelist() if PLIST_PATH.fullmatch(name))
+        info = plistlib.loads(ipa.read(plist))
+        version = info["CFBundleShortVersionString"]
+        build = info["CFBundleVersion"].split(".")
+        if len(build) != 5 or ".".join(build[:3]) != version or not build[3].isdigit():
+            raise ValueError("Unexpected Dawn of Fire build number.")
+        (output / "nps-runtime/client.json").write_text(
+            json.dumps({"version": version, "build": int(build[3])}), encoding="ascii"
+        )
         candidates = [name for name in ipa.namelist() if name.endswith("/Data/Raw/DLC/static_data.unity3d")]
         if len(candidates) != 1:
             raise ValueError("Expected the Dawn of Fire static data bundle.")

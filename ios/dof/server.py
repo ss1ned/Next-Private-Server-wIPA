@@ -16,7 +16,6 @@ from urllib.parse import urlsplit
 from progress import LiveCheckpoint, prepare_login, submit_island_commands
 
 
-BUILD = 18537
 LOCAL_DEVICE = "nps-ios-local"
 AUTH_ROUTES = frozenset({"anon_account", "existing_accounts", "game_config", "token"})
 GAME_ROUTES = frozenset({"msm2auth", "msm2rh", "nps_state", "nps_server_address"})
@@ -70,14 +69,15 @@ def serve(listener, data_path, resource_path):
 
         dof_bridge.PORT = port
         dof_bridge.PLATFORM = "ios"
-        dof_bridge.CLIENT_VERSION = BUILD
+        client = json.loads((resources / "client.json").read_bytes())
+        dof_bridge.CLIENT_VERSION = client["build"]
         asset_directory = resources.parent / "Data" / "Raw" / "DLC"
         catalog = resources / "dlc-catalog"
         if catalog.is_dir():
             dof_bridge.DLC_VERSION = int((catalog / "version").read_text(encoding="ascii"))
         else:
             catalog = asset_directory
-            dof_bridge.DLC_VERSION = BUILD
+            dof_bridge.DLC_VERSION = dof_bridge.CLIENT_VERSION
         dof_bridge.DLC_ADDRESS = f"http://{host}:{port}/dlc/"
         dof_bridge.TRACE_TRAFFIC = False
         dof_bridge.set_active_device(LOCAL_DEVICE)
@@ -98,6 +98,8 @@ def serve(listener, data_path, resource_path):
             diagnostics.addHandler(handler)
             diagnostics.setLevel(logging.INFO)
             try:
+                diagnostics.info("Dawn of Fire %s (%s), DLC %s, structure saves; NPS %s:%s",
+                                 client["version"], client["build"], dof_bridge.DLC_VERSION, host, port)
                 run_bridge(bound, dof_bridge, asset_directory, catalog, manifest, auth_prefix, checkpoint)
             finally:
                 diagnostics.removeHandler(handler)
@@ -220,6 +222,4 @@ def run_bridge(bound, bridge, asset_directory, catalog, manifest, auth_prefix, c
         server.socket.close()
         server.socket = bound
         server.server_name, server.server_port = bound.getsockname()
-        diagnostics.info("Dawn of Fire 4.3.0 (%s), DLC %s, structure saves; NPS %s:%s",
-                         BUILD, bridge.DLC_VERSION, *bound.getsockname())
         server.serve_forever(poll_interval=0.25)

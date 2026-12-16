@@ -126,8 +126,8 @@ def configure(source, output, endpoint, bundle_id, runtime=None, *, dof_auth_pat
         if dof_auth_path is not None:
             if info.get("CFBundleIdentifier") != DOF_BUNDLE_ID or info.get(
                 "CFBundleShortVersionString"
-            ) != "4.3.0":
-                raise ValueError("Expected Dawn of Fire 4.3.0.")
+            ) not in ("4.3.0", "4.3.2"):
+                raise ValueError("Expected Dawn of Fire 4.3.0 or 4.3.2.")
         elif info.get("CFBundleIdentifier") != MSM_BUNDLE_ID or not all(
             isinstance(info.get(key), str) and info[key] for key in AUTH_KEYS
         ):

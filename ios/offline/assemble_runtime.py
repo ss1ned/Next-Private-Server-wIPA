@@ -115,8 +115,12 @@ def stage_nps(launcher, output):
     defaults = app / "defaults"
     db = defaults / "db_files"
     db.mkdir(parents=True)
-    for table in (ROOT / "data").glob("*.json"):
+    revision = hashlib.sha256()
+    for table in sorted((ROOT / "data").glob("*.json")):
+        revision.update(table.name.encode())
+        revision.update(hashlib.sha256(table.read_bytes()).digest())
         shutil.copyfile(table, db / table.name)
+    (defaults / "db-revision").write_text(revision.hexdigest(), encoding="ascii")
     with ZipFile(launcher) as apk:
         with apk.open("assets/Data/players/MaxedDefault.json") as source:
             copy_entry(defaults / "MaxedDefault.json", source)

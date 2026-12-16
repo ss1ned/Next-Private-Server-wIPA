@@ -1,6 +1,6 @@
-# Dawn of Fire 4.3.0 on iOS
+# Dawn of Fire 4.3.2 on iOS
 
-This build runs the NPS 15.2 Dawn of Fire HTTP bridge inside the Unity app on
+This build runs the NPS 16 Dawn of Fire HTTP bridge inside the Unity app on
 iOS ARM64. It routes game and authentication requests through
 `Data/Raw/server.txt` to the embedded loopback listener. The auth overlay runs
 in an embedded browser. Its cross-origin requests use a randomly generated
@@ -14,14 +14,14 @@ diamonds. It retains the upstream starter level and tutorial state.
 
 ## Local assembly
 
-Use Dawn of Fire 4.3.0 with an already unencrypted iOS executable, the NPS
-15.2 launcher APK for its DoF server data, the BeeWare Python 3.13 b18 iOS
+Use Dawn of Fire 4.3.2 with an already unencrypted iOS executable, the NPS
+16 launcher APK for its DoF server data, the BeeWare Python 3.13 b18 iOS
 support archive, UnityPy on the build host, and the standalone NPSRuntime with the three-argument server
 ABI. The original NPS offline test uses that runtime. The MSM AutoLogin
 runtime uses an incompatible ABI.
 
 ```text
-python ios/dof/assemble_ipa.py DawnOfFire.ipa MSM-DoF-NPS-4.3.0-SaveSync3.ipa --python Python-3.13-iOS-support.b18.tar.gz --native NPSRuntime.zip --launcher NPS-Launcher-v15.2-android.apk --dlc-dir matching-dlc --catalog publisher-dlc
+python ios/dof/assemble_ipa.py DawnOfFire.ipa MSM-DoF-NPS-4.3.2-v16-SaveSync.ipa --python Python-3.13-iOS-support.b18.tar.gz --native NPSRuntime.zip --launcher NPS-Launcher-v16-android.apk --catalog publisher-dlc
 ```
 
 Install through SideStore under the same app identity for future updates.
@@ -29,6 +29,16 @@ Before running this test, close the separate MSM NPS Offline app through the
 iOS app switcher. Both use port 18083 on loopback.
 
 ## Content coverage
+
+The 4.3.2 IPA (build 18588) contains 467 of 469 bundles. The publisher's
+iOS catalog `00018594-68ffda96d1fa` supplies the remaining two bundles
+and updates `static_data.unity3d` and `master.unity3d`. Use the catalog's
+`Server`, `bundles.json`, the four bundles and a `version` file containing
+`18594` in the publisher-dlc directory. The bridge reads the client build
+from metadata packaged from Info.plist. Host tests exercised all 469 URLs
+and migrated a copy of an existing LiveContainer profile.
+
+### Earlier 4.3.0 build
 
 The base 4.3.0 IPA has build `4.3.0.18537.44`. It contains 25 of 469
 Unity bundles. Test4 provided 436 additional bundles whose Unity

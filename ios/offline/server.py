@@ -31,23 +31,33 @@ def prepare(base, defaults, port, password=None):
         starter = json.loads((defaults / "MaxedDefault.json").read_text(encoding="utf-8"))
         starter["player_object"]["display_name"] = "NPS iOS"
         seed_json(save_path, starter)
-    player_id = json.loads(save_path.read_text(encoding="utf-8"))["player_object"]["user_id"]
-    seed_json(base / "Accounts.json", [{
-        "username": ACCOUNT,
-        "email": TEST_EMAIL,
-        "password": password or secrets.token_urlsafe(18),
-        "user_id": str(player_id),
-        "user_game_id": ACCOUNT,
-    }])
+    accounts = base / "Accounts.json"
+    if not accounts.is_file():
+        player_id = json.loads(save_path.read_text(encoding="utf-8"))["player_object"]["user_id"]
+        seed_json(accounts, [{
+            "username": ACCOUNT,
+            "email": TEST_EMAIL,
+            "password": password or secrets.token_urlsafe(18),
+            "user_id": str(player_id),
+            "user_game_id": ACCOUNT,
+        }])
 
     db = extension / "db_files"
     db.mkdir(exist_ok=True)
+    marker = extension / "db-revision"
+    revision = (defaults / "db-revision").read_bytes()
+    refresh = not marker.is_file() or marker.read_bytes() != revision
     for table in (defaults / "db_files").glob("*.json"):
         destination = db / table.name
-        if not destination.is_file():
+        if refresh or not destination.is_file():
             pending = destination.with_suffix(".tmp")
             shutil.copyfile(table, pending)
             pending.replace(destination)
+    if refresh:
+        # Commit the revision last so interrupted upgrades retry on next launch.
+        pending = marker.with_suffix(".tmp")
+        pending.write_bytes(revision)
+        pending.replace(marker)
 
     seed_json(base / "Config.json", {
         "host": "127.0.0.1",
@@ -150,9 +160,15 @@ def serve(fd, directory, resources, password=None):
         os.environ["NPS_BASE_DIR"] = str(base)
         sys.path.insert(0, str(Path(resources) / "nps"))
         import bridge_core
+        import msm_repair
         from uvicorn import Config, Server
 
         bridge_core.logger.addFilter(RequestMetadataOnly())
+        result = json.loads(msm_repair.repair_file(
+            bridge_core.SFS_PLAYERS_DIR / f"{ACCOUNT}.json", bridge_core.SFS_DB_DIR, base
+        ))
+        if not result["ok"]:
+            bridge_core.logger.warning("Automatic save repair could not run")
         bridge_core.set_active_username(ACCOUNT)
         install_local_login(bridge_core)
 
